@@ -5,7 +5,7 @@ const AUTH_URL = 'https://www.dropbox.com/oauth2/authorize';
 const TOKEN_URL = 'https://api.dropboxapi.com/oauth2/token';
 const API = 'https://api.dropboxapi.com/2';
 const CONTENT = 'https://content.dropboxapi.com/2';
-const LS = { refresh: 'tita.dbx.refresh', verifier: 'tita.dbx.verifier' };
+const LS = { refresh: 'tita.dbx.refresh', verifier: 'tita.dbx.verifier', linkVerifier: 'tita.dbx.linkVerifier' };
 
 let accessToken = null;
 let accessExpires = 0;
@@ -22,9 +22,9 @@ function randomVerifier() {
 export const isConfigured = () => Boolean(DROPBOX.appKey);
 export const isSignedIn = () => Boolean(localStorage.getItem(LS.refresh));
 
-export async function signIn() {
+async function authorize(verifierKey, state) {
   const verifier = randomVerifier();
-  localStorage.setItem(LS.verifier, verifier);
+  localStorage.setItem(verifierKey, verifier);
   const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
   const params = new URLSearchParams({
     client_id: DROPBOX.appKey,
@@ -33,18 +33,19 @@ export async function signIn() {
     code_challenge_method: 'S256',
     redirect_uri: REDIRECT_URI,
     token_access_type: 'offline',
+    state,
   });
   location.href = `${AUTH_URL}?${params}`;
 }
 
-// Call on page load: finishes sign-in when Dropbox sends the user back with ?code=
-export async function handleRedirect() {
-  const url = new URL(location.href);
-  const code = url.searchParams.get('code');
-  if (!code) return false;
-  const verifier = localStorage.getItem(LS.verifier);
-  history.replaceState(null, '', REDIRECT_URI + url.hash);
-  if (!verifier) return false;
+export const signIn = () => authorize(LS.verifier, 'signin');
+
+// Linking another device: this device asks Dropbox for a fresh one-time code (using its
+// existing Dropbox sign-in) but does NOT redeem it. The code + verifier go into a QR
+// for the other device, which redeems it for its own connection. Dropbox codes are single-use.
+export const startLink = () => authorize(LS.linkVerifier, 'link');
+
+async function exchange(code, verifier) {
   const res = await fetch(TOKEN_URL, {
     method: 'POST',
     body: new URLSearchParams({
@@ -55,13 +56,32 @@ export async function handleRedirect() {
       redirect_uri: REDIRECT_URI,
     }),
   });
-  localStorage.removeItem(LS.verifier);
-  if (!res.ok) throw new Error('Dropbox sign-in failed');
+  if (!res.ok) throw new Error('Dropbox did not accept the code. It may have expired or already been used; try again.');
   const data = await res.json();
   localStorage.setItem(LS.refresh, data.refresh_token);
   accessToken = data.access_token;
   accessExpires = Date.now() + (data.expires_in - 60) * 1000;
-  return true;
+}
+
+export const redeemLink = (code, verifier) => exchange(code, verifier);
+
+// Call on page load. Returns {signedIn:true}, {link:{code, verifier}} or null.
+export async function handleRedirect() {
+  const url = new URL(location.href);
+  const code = url.searchParams.get('code');
+  if (!code) return null;
+  const state = url.searchParams.get('state');
+  history.replaceState(null, '', REDIRECT_URI + url.hash);
+  if (state === 'link') {
+    const verifier = localStorage.getItem(LS.linkVerifier);
+    localStorage.removeItem(LS.linkVerifier);
+    return verifier ? { link: { code, verifier } } : null;
+  }
+  const verifier = localStorage.getItem(LS.verifier);
+  localStorage.removeItem(LS.verifier);
+  if (!verifier) return null;
+  await exchange(code, verifier);
+  return { signedIn: true };
 }
 
 export function signOut() {

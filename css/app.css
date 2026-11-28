@@ -105,6 +105,7 @@ details.card summary{font-weight:600;cursor:pointer;min-height:28px;list-style:n
 .tab{display:flex;flex-direction:column;align-items:center;gap:2px;min-width:56px;color:var(--muted);font-size:11px;font-weight:600;padding:6px 0}
 .tab.on{color:var(--yellow)}
 .scan-btn{width:64px;height:64px;margin-top:-30px;border-radius:32px;background:var(--yellow);color:var(--ink);display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 5px var(--navy)}
+.qr-card{align-items:center;text-align:center}.qr{background:#fff;border-radius:16px;padding:12px;width:100%;max-width:300px}.qr svg{display:block;width:100%;height:auto}
 #toast{position:fixed;left:50%;bottom:100px;transform:translate(-50%,20px);opacity:0;background:var(--cream);color:var(--ink);font-weight:600;padding:12px 18px;border-radius:12px;transition:all .2s;max-width:90vw;z-index:9;pointer-events:none}
 #toast.show{opacity:1;transform:translate(-50%,0)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}

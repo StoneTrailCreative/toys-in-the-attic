@@ -524,6 +524,8 @@ async function screenSettings() {
     `<header class="top"><a class="icon-btn" href="#/home" aria-label="Back">${icon('back', 20, 2.2)}</a><h1 class="display">SETTINGS</h1><span></span></header>
     <section class="card"><div class="label">DROPBOX</div><p>Connected${who ? ' as ' + esc(who) : ''}. Your collection is in <b>Dropbox/Apps/</b> under this app's folder.</p>
       <button class="btn ghost" id="signout">Disconnect this device</button></section>
+    <section class="card"><div class="label">LINK ANOTHER DEVICE</div><p>Connect a phone or a family member's device to this same collection without signing in to Dropbox on it. You'll get a QR code to scan; it works once.</p>
+      <button class="btn primary" id="link">Show a link QR code</button></section>
     <section class="card"><div class="label">EXPORT</div><p>Download everything as a file you can open anywhere.</p>
       <div class="two"><button class="btn ghost" id="json">JSON backup</button><button class="btn ghost" id="csv">Spreadsheet (CSV)</button></div></section>
     <section class="card"><div class="label">ABOUT</div><p>${esc(BRAND.name)} · beta</p></section>`,
@@ -537,6 +539,7 @@ async function screenSettings() {
   const stamp = new Date().toISOString().slice(0, 10);
   document.getElementById('json').onclick = async () => dl(await store.exportAll(), `attic-backup-${stamp}.json`);
   document.getElementById('csv').onclick = async () => dl(new Blob([store.toCsv(await store.loadAll(true))], { type: 'text/csv' }), `attic-${stamp}.csv`);
+  document.getElementById('link').onclick = () => dbx.startLink();
   document.getElementById('signout').onclick = () => {
     if (confirm('Disconnect Dropbox on this device? Your data stays in Dropbox.')) {
       dbx.signOut();
@@ -545,12 +548,55 @@ async function screenSettings() {
   };
 }
 
+// ---- Link another device ----
+function screenLinkQR({ code, verifier }) {
+  const url = `${location.origin}${location.pathname}#/link?c=${encodeURIComponent(code)}&v=${encodeURIComponent(verifier)}`;
+  const qr = window.qrcode(0, 'M');
+  qr.addData(url);
+  qr.make();
+  const svg = qr.createSvgTag({ cellSize: 6, margin: 4, scalable: true });
+  $app.innerHTML = `<main class="screen center">
+    <div class="logo">LINK A DEVICE</div>
+    <div class="card qr-card">
+      <div class="qr">${svg}</div>
+      <p><b>On the phone:</b> open the camera, point it at this code, and tap the link that appears.</p>
+      <p class="muted">Works once. Scan it within a few minutes; if it expires, make a new one from Settings.</p>
+      <p class="muted" id="countdown"></p>
+    </div>
+    <a class="btn" href="#/settings">Done</a>
+  </main>`;
+  const until = Date.now() + 5 * 60 * 1000;
+  const tick = () => {
+    const el = document.getElementById('countdown');
+    if (!el) return;
+    const s = Math.max(0, Math.round((until - Date.now()) / 1000));
+    el.textContent = s ? `About ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} left` : 'This code has probably expired. Make a new one.';
+    if (s) setTimeout(tick, 1000);
+  };
+  tick();
+}
+
+async function screenRedeem(params) {
+  const code = params.get('c');
+  const verifier = params.get('v');
+  history.replaceState(null, '', location.pathname + '#/home');
+  $app.innerHTML = `<main class="screen center"><div class="logo big">${esc(BRAND.name)}</div><p class="muted">Linking this device…</p></main>`;
+  try {
+    await dbx.redeemLink(code, verifier);
+    toast('This device is linked to the collection');
+  } catch (e) {
+    toast(e.message);
+  }
+  route();
+}
+
 // ---------- router ----------
 async function route() {
   if (!dbx.isConfigured()) return screenSetup();
-  if (!dbx.isSignedIn()) return screenSignIn();
   const [path, qs] = (location.hash.slice(1) || '/home').split('?');
   const params = new URLSearchParams(qs || '');
+  if (path === '/link' && params.get('c')) return screenRedeem(params);
+  if (!dbx.isSignedIn()) return screenSignIn();
   const parts = path.split('/').filter(Boolean);
   try {
     if (parts[0] === 'vault') await screenVault(params);
@@ -570,7 +616,8 @@ async function route() {
 window.addEventListener('hashchange', route);
 (async () => {
   try {
-    await dbx.handleRedirect();
+    const r = await dbx.handleRedirect();
+    if (r?.link) return screenLinkQR(r.link);
   } catch (e) {
     toast(e.message);
   }
