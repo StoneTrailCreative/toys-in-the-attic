@@ -7,7 +7,7 @@ export const BRAND = {
 
 export const DROPBOX = {
   // Filled in after the Dropbox app is registered (App Console > your app > App key).
-  appKey: '',
+  appKey: 'a31vrysd2x4qod0',
 };
 
 // Where the app is served from; used as the Dropbox sign-in return address.

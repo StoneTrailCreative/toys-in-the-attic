@@ -1,5 +1,5 @@
 // App-shell cache so the app opens fast and installs. Data always comes live from Dropbox.
-const VERSION = 'attic-v1';
+const VERSION = 'attic-v2';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/store.js', 'js/dropbox.js', 'js/config.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
