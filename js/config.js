@@ -1,0 +1,14 @@
+// Brand and service settings. Change the app's name, tagline or Dropbox app key here only.
+export const BRAND = {
+  name: 'TOYS IN THE ATTIC',
+  shortName: 'Attic',
+  tagline: 'A treasure hunt through the past',
+};
+
+export const DROPBOX = {
+  // Filled in after the Dropbox app is registered (App Console > your app > App key).
+  appKey: '',
+};
+
+// Where the app is served from; used as the Dropbox sign-in return address.
+export const REDIRECT_URI = new URL('./', location.href).href.split('?')[0].split('#')[0];

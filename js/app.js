@@ -1,0 +1,580 @@
+import { BRAND } from './config.js';
+import * as dbx from './dropbox.js';
+import * as store from './store.js';
+
+const $app = document.getElementById('app');
+const esc = (s) =>
+  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const money = (n) => (n == null || isNaN(n) ? '—' : '$' + Math.round(n).toLocaleString('en-US'));
+const range = (v) => (v.count ? `${money(v.low)}–${money(v.high).slice(1)}` : 'Needs price');
+const CONDITIONS = ['Mint', 'Near Mint', 'Excellent', 'Very Good', 'Good', 'Fair', 'Poor', 'Parts Only'];
+const RARITY = ['Common', 'Uncommon', 'Rare', 'Grail'];
+
+// ---------- icons ----------
+const ICON = {
+  home: '<path d="M3 11l9-7 9 7v9H3z"/>',
+  vault: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="12" cy="12" r="3"/>',
+  scan: '<path d="M4 8V5h3M17 5h3v3M20 16v3h-3M7 19H4v-3"/><circle cx="12" cy="12" r="3.5"/>',
+  market: '<path d="M3 17l5-5 4 4 8-8"/><path d="M15 8h5v5"/>',
+  sell: '<path d="M20 12l-8 8-9-9V3h8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
+  back: '<path d="M15 5l-7 7 7 7"/>',
+  toy: '<rect x="5" y="6" width="14" height="13" rx="2"/><circle cx="9.5" cy="11" r="1.5"/><circle cx="14.5" cy="11" r="1.5"/><path d="M9 15h6"/>',
+  search: '<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',
+};
+const icon = (name, size = 24, sw = 2) =>
+  `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${ICON[name]}</svg>`;
+
+// ---------- toast ----------
+let toastTimer;
+function toast(msg) {
+  let el = document.getElementById('toast');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'toast';
+    el.setAttribute('role', 'status');
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
+}
+
+// ---------- layout ----------
+function nav(active) {
+  const tab = (route, name, label) =>
+    `<a href="#/${route}" class="tab ${active === route ? 'on' : ''}">${icon(name)}<span>${label}</span></a>`;
+  return `<nav class="tabs" aria-label="Main">
+    ${tab('home', 'home', 'Home')}${tab('vault', 'vault', 'Vault')}
+    <a href="#/scan" class="scan-btn" aria-label="Scan">${icon('scan', 28, 2.2)}</a>
+    ${tab('market', 'market', 'Market')}${tab('sell', 'sell', 'Sell')}
+  </nav>`;
+}
+const page = (active, body) => `<main class="screen">${body}</main>${nav(active)}`;
+
+// Load Dropbox photos into <img data-photo>
+async function hydratePhotos(root = document) {
+  for (const img of root.querySelectorAll('img[data-photo]')) {
+    const path = img.dataset.photo;
+    img.removeAttribute('data-photo');
+    dbx.tempLink(path).then((url) => (img.src = url)).catch(() => {});
+  }
+}
+
+function photoBox(item, cls = 'thumb') {
+  return item.photos?.length
+    ? `<img class="${cls}" data-photo="${esc(item.photos[0])}" alt="${esc(item.name)}">`
+    : `<div class="${cls} ph">${icon('toy', 30, 1.6)}</div>`;
+}
+
+// ---------- recommendation (plain rules, explainable) ----------
+function advise(item) {
+  const v = store.valuation(item);
+  if (item.status === 'sold') return { action: 'SOLD', why: 'Recorded as sold.' };
+  if (item.keep) return { action: 'KEEP', why: 'You marked this to keep. Value is shown, never flagged to sell.' };
+  if (!v.count) return { action: 'RESEARCH', why: 'No sold prices logged yet. Tap “Check eBay sold” and add 3–5.' };
+  if (v.quality === 'Thin') return { action: 'WATCH', why: `Only ${v.count} sold price${v.count > 1 ? 's' : ''}. Add more before deciding.` };
+  const comps = (item.comps || []).filter((c) => c.date && (c.type === 'sold' || c.type === 'auction')).sort((a, b) => a.date.localeCompare(b.date));
+  if (comps.length >= 4) {
+    const half = Math.floor(comps.length / 2);
+    const avg = (a) => a.reduce((s, c) => s + Number(c.price), 0) / a.length;
+    const older = avg(comps.slice(0, half));
+    const newer = avg(comps.slice(half));
+    const change = (newer - older) / older;
+    if (change > 0.1) return { action: 'HOLD', why: `Recent sales are about ${Math.round(change * 100)}% higher than earlier ones. Review in 90 days.` };
+    if (change < -0.1) return { action: 'SELL SOON', why: `Recent sales are about ${Math.round(-change * 100)}% lower than earlier ones.` };
+  }
+  return { action: 'WATCH', why: `${v.quality} data, prices steady. Review in 90 days.` };
+}
+const actionColor = { KEEP: 'purple', RESEARCH: 'orange', WATCH: 'teal', HOLD: 'teal', 'SELL SOON': 'orange', SOLD: 'muted' };
+
+// ---------- screens ----------
+function screenSetup() {
+  $app.innerHTML = `<main class="screen center">
+    <div class="logo">${esc(BRAND.name)}</div>
+    <p class="muted">${esc(BRAND.tagline)}</p>
+    <div class="card"><h2>Almost ready</h2><p>The Dropbox connection is being set up. Once the app key is added, this screen becomes the sign-in.</p></div>
+  </main>`;
+}
+
+function screenSignIn() {
+  $app.innerHTML = `<main class="screen center">
+    <div class="logo big">${esc(BRAND.name)}</div>
+    <p class="muted">${esc(BRAND.tagline)}</p>
+    <div class="card">
+      <p>Your collection lives in your own Dropbox, in a folder only this app uses. Sign in once on each device.</p>
+      <button class="btn primary" id="signin">Connect Dropbox</button>
+    </div>
+  </main>`;
+  document.getElementById('signin').onclick = () => dbx.signIn();
+}
+
+async function screenHome() {
+  const items = await store.loadAll();
+  const t = store.totals(items);
+  const owned = items.filter((i) => i.status !== 'sold');
+  const noStory = owned.filter((i) => i.legacy && !i.story).length;
+  const drafts = owned.filter((i) => i.status === 'draft').length;
+  const recent = owned.slice(0, 6);
+  const move = (href, dot, title, sub) =>
+    `<a class="move" href="${href}"><span class="dot ${dot}"></span><span class="grow"><b>${title}</b><small>${sub}</small></span><span class="chev">›</span></a>`;
+  const moves = [
+    drafts ? move('#/vault?f=draft', 'orange', 'Finish group-scan drafts', `${drafts} item${drafts > 1 ? 's' : ''} waiting for a name`) : '',
+    t.needPrice ? move('#/vault?f=needprice', 'orange', 'Log sold prices', `${t.needPrice} item${t.needPrice > 1 ? 's have' : ' has'} no price yet`) : '',
+    noStory ? move('#/vault?f=legacy', 'purple', 'Add a story', `${noStory} item${noStory > 1 ? 's' : ''} from the original collection`) : '',
+    !items.length ? move('#/scan', 'yellow', 'Scan your first toy', 'Tap the yellow button below') : '',
+  ].join('');
+  $app.innerHTML = page(
+    'home',
+    `<header class="top"><div class="logo">${esc(BRAND.name)}</div><a class="icon-btn" href="#/settings" aria-label="Settings">${icon('gear', 22)}</a></header>
+    <section class="card value">
+      <div class="label">VAULT VALUE</div>
+      <div class="big-num">${money(t.value)}</div>
+      <small class="muted">${t.owned} item${t.owned === 1 ? '' : 's'} · from the sold prices you've logged</small>
+      <div class="stats">
+        <div><small>Realized profit</small><b class="teal-t">${money(t.realized)}</b></div>
+        <div><small>Sold</small><b>${t.sold}</b></div>
+        <div><small>Need prices</small><b class="orange-t">${t.needPrice}</b></div>
+      </div>
+    </section>
+    ${moves ? `<section><div class="label">TODAY'S MOVES</div><div class="stack">${moves}</div></section>` : ''}
+    ${recent.length ? `<section><div class="label">RECENT FINDS</div><div class="hscroll">${recent
+      .map((i) => `<a class="mini" href="#/item/${i.id}">${photoBox(i)}<b>${esc(i.name || 'Untitled')}</b><span class="mono">${range(store.valuation(i))}</span></a>`)
+      .join('')}</div></section>` : ''}`,
+  );
+  hydratePhotos();
+}
+
+const FILTERS = [
+  ['all', 'All'],
+  ['toy', 'Toys'],
+  ['comic', 'Comics'],
+  ['legacy', 'His collection'],
+  ['needprice', 'Needs price'],
+  ['keep', 'Keep'],
+  ['draft', 'Drafts'],
+  ['sold', 'Sold'],
+];
+function applyFilter(items, f, q) {
+  let out = items;
+  if (f === 'sold') out = out.filter((i) => i.status === 'sold');
+  else {
+    out = out.filter((i) => i.status !== 'sold');
+    if (f === 'toy' || f === 'comic') out = out.filter((i) => i.category === f);
+    if (f === 'legacy') out = out.filter((i) => i.legacy);
+    if (f === 'needprice') out = out.filter((i) => !store.valuation(i).count);
+    if (f === 'keep') out = out.filter((i) => i.keep);
+    if (f === 'draft') out = out.filter((i) => i.status === 'draft');
+  }
+  if (q) {
+    const s = q.toLowerCase();
+    out = out.filter((i) => [i.name, i.year, i.box, i.notes, i.story, i.maker].join(' ').toLowerCase().includes(s));
+  }
+  return out;
+}
+
+async function screenVault(params) {
+  const items = await store.loadAll();
+  const f = params.get('f') || 'all';
+  const q = params.get('q') || '';
+  const list = applyFilter(items, f, q);
+  $app.innerHTML = page(
+    'vault',
+    `<header class="top"><h1 class="display">THE VAULT</h1><span class="mono muted">${items.filter((i) => i.status !== 'sold').length} items</span></header>
+    <label class="search">${icon('search', 18)}<span class="sr">Search the vault</span><input id="q" value="${esc(q)}" placeholder="Search name, year, box…"></label>
+    <div class="chips" role="group" aria-label="Filter">${FILTERS.map(([k, l]) => `<a class="chip ${f === k ? 'on' : ''} ${k === 'legacy' ? 'legacy' : ''}" href="#/vault?f=${k}">${l}</a>`).join('')}</div>
+    ${list.length ? `<div class="grid">${list
+      .map((i) => {
+        const v = store.valuation(i);
+        return `<a class="toycard" href="#/item/${i.id}"><span class="hang"></span>${photoBox(i)}
+          ${i.legacy ? '<span class="stamp" title="From his collection">TA</span>' : ''}
+          <b>${esc(i.name || 'Untitled')}</b>
+          <span class="row"><small>${esc(i.year || '')}</small>${i.rarity ? `<span class="rar ${i.rarity.toLowerCase()}">${esc(i.rarity.toUpperCase())}</span>` : ''}</span>
+          <span class="mono ${v.count ? '' : 'needs'}">${i.status === 'sold' ? 'Sold ' + money(i.sale?.price) : range(v)}</span></a>`;
+      })
+      .join('')}</div>` : `<div class="card empty"><p>${items.length ? 'Nothing matches this filter.' : 'The vault is empty. Tap the yellow Scan button to add your first toy.'}</p></div>`}`,
+  );
+  const qEl = document.getElementById('q');
+  qEl.addEventListener('change', () => (location.hash = `#/vault?f=${f}&q=${encodeURIComponent(qEl.value)}`));
+  hydratePhotos();
+}
+
+// ---- Scan / add ----
+let pending = []; // File objects captured this session
+function screenScan(params) {
+  const mode = params.get('mode') || 'one';
+  pending = [];
+  const one = mode === 'one';
+  $app.innerHTML = page(
+    'scan',
+    `<header class="top"><h1 class="display">SCAN</h1>
+      <div class="seg" role="group" aria-label="Scan mode"><a href="#/scan?mode=one" class="${one ? 'on' : ''}">One item</a><a href="#/scan?mode=group" class="${one ? '' : 'on'}">Group</a></div></header>
+    <label class="capture">
+      <input id="cam" type="file" accept="image/*" capture="environment" ${one ? 'multiple' : ''}>
+      ${icon('scan', 40, 1.8)}<b>${one ? 'Take photos' : 'Take a group photo'}</b>
+      <small>${one ? 'Front, back, the copyright stamp, accessories' : 'Spread toys out, no overlaps'}</small>
+    </label>
+    <div class="label">OR</div>
+    <label class="btn ghost file-btn"><input id="gal" type="file" accept="image/*" multiple>Choose from gallery</label>
+    <div id="previews" class="previews"></div>
+    <form id="form" class="form" hidden>
+      ${one ? `
+      <button type="button" class="btn primary" id="lens">${icon('search', 20, 2.2)} Identify with Google Lens</button>
+      <small class="muted hint">Opens your phone's share menu. Pick <b>Google Lens</b> (or the Google app), then come back and type what it found.</small>
+      <label>Name<input name="name" required placeholder="e.g. Tin wind-up robot"></label>
+      <div class="two"><label>Year or era<input name="year" placeholder="1960s"></label>
+      <label>Category<select name="category"><option value="toy">Toy</option><option value="comic">Comic</option><option value="other">Other</option></select></label></div>
+      <div class="two"><label>Condition<select name="condition"><option value="">—</option>${CONDITIONS.map((c) => `<option>${c}</option>`).join('')}</select></label>
+      <label>Attic box<input name="box" placeholder="Box 3"></label></div>
+      <label class="check"><input type="checkbox" name="legacy" checked> From his collection</label>
+      <label>Story or notes<textarea name="story" rows="2" placeholder="Where it came from, a memory…"></textarea></label>
+      ` : `
+      <label>How many items are in the photo?<input name="count" type="number" min="1" max="40" value="4" required></label>
+      <div class="two"><label>Attic box<input name="box" placeholder="Box 3"></label><label class="check"><input type="checkbox" name="legacy" checked> From his collection</label></div>
+      <small class="muted hint">Each item becomes a draft card using this photo. Open each draft later to name it and add close-ups.</small>`}
+      <button class="btn primary" id="save">${one ? 'Add to the vault' : 'Create drafts'}</button>
+    </form>`,
+  );
+  const previews = document.getElementById('previews');
+  const form = document.getElementById('form');
+  const onFiles = (files) => {
+    pending.push(...files);
+    previews.innerHTML = pending.map((f) => `<img src="${URL.createObjectURL(f)}" alt="Captured photo">`).join('');
+    form.hidden = !pending.length;
+  };
+  document.getElementById('cam').onchange = (e) => onFiles([...e.target.files]);
+  document.getElementById('gal').onchange = (e) => onFiles([...e.target.files]);
+  const lens = document.getElementById('lens');
+  if (lens)
+    lens.onclick = async () => {
+      if (!pending.length) return;
+      if (navigator.canShare?.({ files: [pending[0]] })) {
+        try {
+          await navigator.share({ files: [pending[0]], title: 'Identify this toy' });
+        } catch {}
+      } else {
+        window.open('https://lens.google.com/', '_blank');
+        toast('Upload the photo in Google Lens, then type the name here.');
+      }
+    };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = new FormData(form);
+    const btn = document.getElementById('save');
+    btn.disabled = true;
+    btn.textContent = 'Saving to Dropbox…';
+    try {
+      if (one) {
+        const item = {
+          id: store.newId(),
+          createdAt: new Date().toISOString(),
+          name: fd.get('name').trim(),
+          year: fd.get('year').trim(),
+          category: fd.get('category'),
+          condition: fd.get('condition'),
+          conditionSource: 'you',
+          box: fd.get('box').trim(),
+          legacy: fd.get('legacy') === 'on',
+          story: fd.get('story').trim(),
+          status: 'owned',
+          comps: [],
+        };
+        await store.addPhotos(item, pending);
+        await store.save(item);
+        toast('Added to the vault');
+        location.hash = `#/item/${item.id}`;
+      } else {
+        const count = Math.max(1, Math.min(40, Number(fd.get('count')) || 1));
+        const groupId = store.newId();
+        const holder = { id: 'group-' + groupId, photos: [] };
+        await store.addPhotos(holder, pending);
+        for (let n = 1; n <= count; n++) {
+          await store.save({
+            id: `${groupId}-${n}`,
+            createdAt: new Date().toISOString(),
+            name: `Draft ${n} of ${count}`,
+            category: 'toy',
+            box: fd.get('box').trim(),
+            legacy: fd.get('legacy') === 'on',
+            status: 'draft',
+            photos: [...holder.photos],
+            comps: [],
+          });
+        }
+        toast(`${count} drafts created`);
+        location.hash = '#/vault?f=draft';
+      }
+    } catch (err) {
+      console.error(err);
+      toast('Could not save. Check your connection and try again.');
+      btn.disabled = false;
+      btn.textContent = 'Try again';
+    }
+  };
+}
+
+// ---- Item detail ----
+async function screenItem(id) {
+  await store.loadAll();
+  const item = store.find(id);
+  if (!item) {
+    $app.innerHTML = page('vault', '<div class="card empty"><p>That item was not found.</p><a class="btn" href="#/vault">Back to the vault</a></div>');
+    return;
+  }
+  const v = store.valuation(item);
+  const a = advise(item);
+  const ebay = `https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(item.name || '')}&LH_Sold=1&LH_Complete=1`;
+  const bars = [1, 2, 3, 4, 5].map((n) => `<span class="${n <= ({ None: 0, Thin: 2, Fair: 3, Good: 5 }[v.quality] || 0) ? 'on' : ''}"></span>`).join('');
+  $app.innerHTML = `<main class="screen item">
+    <div class="gallery">${item.photos?.length ? item.photos.map((p) => `<img data-photo="${esc(p)}" alt="${esc(item.name)}">`).join('') : `<div class="ph">${icon('toy', 60, 1.2)}</div>`}
+      <a class="icon-btn float" href="#/vault" aria-label="Back to vault">${icon('back', 20, 2.2)}</a></div>
+    <div class="pad">
+      <div class="badges">${item.rarity ? `<span class="rar ${item.rarity.toLowerCase()}">${esc(item.rarity.toUpperCase())}</span>` : ''}${item.legacy ? '<span class="tag legacy">FROM HIS COLLECTION</span>' : ''}${item.status === 'draft' ? '<span class="tag">DRAFT</span>' : ''}</div>
+      <h1>${esc(item.name || 'Untitled')}</h1>
+      <p class="muted">${[item.year, item.maker, item.condition && item.condition + ' (your call)', item.box].filter(Boolean).map(esc).join(' · ')}</p>
+      ${item.story ? `<p class="story">“${esc(item.story)}”</p>` : ''}
+
+      <section class="card">
+        ${v.count ? `<div class="row"><div><div class="label">LIKELY PRICE</div><div class="big-num">${money(v.likely)}</div></div>
+          <div class="right"><small class="muted">Range</small><div class="mono b">${range(v)}</div></div></div>
+          <div class="stats"><div><small>Quick sale</small><b class="mono">${money(v.quickSale)}</b></div><div><small>Patient buyer</small><b class="mono">${money(v.premium)}</b></div></div>` :
+          `<div class="label">VALUE</div><p>No sold prices yet. Check eBay's sold listings and log 3–5 that match your item.</p>`}
+        <div class="quality"><span class="bars">${bars}</span> Data quality: ${v.quality} · ${v.count} sold price${v.count === 1 ? '' : 's'} (last 12 months)</div>
+      </section>
+
+      <section>
+        <div class="label">PRICES YOU LOGGED</div>
+        <div class="comps">${(item.comps || []).map((c, n) => `<div class="comp"><b class="mono">${money(c.price)}</b><small>${esc(c.type.toUpperCase())}${c.date ? ' · ' + esc(c.date) : ''}</small>${c.note ? `<small>${esc(c.note)}</small>` : ''}<button class="x" data-del-comp="${n}" aria-label="Remove this price">×</button></div>`).join('') || '<small class="muted">None yet.</small>'}</div>
+        <div class="two"><a class="btn outline" href="${ebay}" target="_blank" rel="noopener">Check eBay sold</a><button class="btn ghost" id="addcomp">+ Add a price</button></div>
+        <form id="compform" class="form" hidden>
+          <div class="two"><label>Price ($)<input name="price" type="number" step="0.01" min="0" required inputmode="decimal"></label>
+          <label>Type<select name="type"><option value="sold">Sold</option><option value="auction">Auction result</option><option value="asking">Asking (not counted)</option></select></label></div>
+          <div class="two"><label>Date<input name="date" type="date" value="${new Date().toISOString().slice(0, 10)}"></label><label>Note<input name="note" placeholder="eBay, loose, no box"></label></div>
+          <button class="btn primary">Save price</button>
+        </form>
+      </section>
+
+      <section class="advice"><span class="act ${actionColor[a.action]}">${a.action}</span><p>${esc(a.why)}</p></section>
+
+      <details class="card"><summary>Edit details</summary>
+        <form id="editform" class="form">
+          <label>Name<input name="name" value="${esc(item.name)}"></label>
+          <div class="two"><label>Year or era<input name="year" value="${esc(item.year)}"></label><label>Maker<input name="maker" value="${esc(item.maker)}"></label></div>
+          <div class="two"><label>Condition<select name="condition"><option value="">—</option>${CONDITIONS.map((c) => `<option ${item.condition === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
+          <label>Rarity<select name="rarity"><option value="">—</option>${RARITY.map((r) => `<option ${item.rarity === r ? 'selected' : ''}>${r}</option>`).join('')}</select></label></div>
+          <div class="two"><label>Category<select name="category">${['toy', 'comic', 'other'].map((c) => `<option value="${c}" ${item.category === c ? 'selected' : ''}>${c[0].toUpperCase() + c.slice(1)}</option>`).join('')}</select></label>
+          <label>Attic box<input name="box" value="${esc(item.box)}"></label></div>
+          <label>What it cost ($, 0 if inherited)<input name="cost" type="number" step="0.01" min="0" value="${esc(item.cost ?? '')}"></label>
+          <label class="check"><input type="checkbox" name="legacy" ${item.legacy ? 'checked' : ''}> From his collection</label>
+          <label>Story or notes<textarea name="story" rows="3">${esc(item.story)}</textarea></label>
+          <label class="btn ghost file-btn"><input id="morephotos" type="file" accept="image/*" multiple>Add more photos</label>
+          <button class="btn primary">Save changes</button>
+        </form>
+      </details>
+
+      <details class="card" id="soldbox"><summary>${item.status === 'sold' ? 'Sale details' : 'Mark as sold'}</summary>
+        <form id="soldform" class="form">
+          <div class="two"><label>Sold for ($)<input name="price" type="number" step="0.01" min="0" required value="${esc(item.sale?.price ?? '')}"></label>
+          <label>Where<input name="where" value="${esc(item.sale?.where ?? '')}" placeholder="eBay"></label></div>
+          <div class="two"><label>Fees ($)<input name="fees" type="number" step="0.01" min="0" value="${esc(item.sale?.fees ?? '')}"></label>
+          <label>Shipping ($)<input name="ship" type="number" step="0.01" min="0" value="${esc(item.sale?.ship ?? '')}"></label></div>
+          <label>Date<input name="date" type="date" value="${esc(item.sale?.date ?? new Date().toISOString().slice(0, 10))}"></label>
+          <button class="btn primary">${item.status === 'sold' ? 'Update sale' : 'Record sale'}</button>
+        </form>
+      </details>
+      <div class="danger"><button class="link" id="del">Delete this item</button></div>
+    </div>
+    <div class="actionbar">
+      <button class="btn keep ${item.keep ? 'on' : ''}" id="keep" aria-pressed="${!!item.keep}">${item.keep ? 'Keeping' : 'Keep'}</button>
+      <button class="btn ghost" id="listing">Write listing</button>
+      <button class="btn primary" id="soldjump">${item.status === 'sold' ? 'Sold' : 'Mark sold'}</button>
+    </div>
+  </main>`;
+  hydratePhotos();
+
+  const persist = async (msg) => {
+    try {
+      await store.save(item);
+      toast(msg);
+      screenItem(id);
+    } catch {
+      toast('Could not save. Check your connection.');
+    }
+  };
+  const num = (v) => (v === '' || v == null ? null : Number(v));
+  document.getElementById('addcomp').onclick = () => (document.getElementById('compform').hidden = false);
+  document.getElementById('compform').onsubmit = (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    item.comps = item.comps || [];
+    item.comps.push({ price: num(fd.get('price')), type: fd.get('type'), date: fd.get('date'), note: fd.get('note').trim(), added: new Date().toISOString() });
+    persist('Price saved');
+  };
+  document.querySelectorAll('[data-del-comp]').forEach((b) =>
+    (b.onclick = () => {
+      item.comps.splice(Number(b.dataset.delComp), 1);
+      persist('Price removed');
+    }),
+  );
+  document.getElementById('editform').onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    for (const k of ['name', 'year', 'maker', 'condition', 'rarity', 'category', 'box', 'story']) item[k] = (fd.get(k) || '').trim();
+    item.cost = num(fd.get('cost'));
+    item.legacy = fd.get('legacy') === 'on';
+    if (item.status === 'draft' && item.name && !/^Draft \d+ of \d+$/.test(item.name)) item.status = 'owned';
+    const more = [...document.getElementById('morephotos').files];
+    if (more.length) {
+      toast('Uploading photos…');
+      if (item.photos?.some((p) => p.includes('/group-'))) item.photos = item.photos.filter((p) => !p.includes('/group-')).concat(item.photos.filter((p) => p.includes('/group-')));
+      await store.addPhotos(item, more);
+    }
+    persist('Saved');
+  };
+  document.getElementById('soldform').onsubmit = (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const price = num(fd.get('price')) || 0;
+    const fees = num(fd.get('fees')) || 0;
+    const ship = num(fd.get('ship')) || 0;
+    item.sale = { price, fees, ship, net: price - fees - ship, where: fd.get('where').trim(), date: fd.get('date') };
+    item.status = 'sold';
+    persist(`Sale recorded · net ${money(item.sale.net)}`);
+  };
+  document.getElementById('soldjump').onclick = () => {
+    const d = document.getElementById('soldbox');
+    d.open = true;
+    d.scrollIntoView({ behavior: 'smooth' });
+  };
+  document.getElementById('keep').onclick = () => {
+    item.keep = !item.keep;
+    persist(item.keep ? 'Marked Keep' : 'Keep removed');
+  };
+  document.getElementById('listing').onclick = async () => {
+    const text = listingText(item, v);
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Listing copied. Paste it into eBay or Marketplace.');
+    } catch {
+      prompt('Copy this listing:', text);
+    }
+  };
+  document.getElementById('del').onclick = async () => {
+    if (!confirm(`Delete “${item.name}”? Its data file is removed from Dropbox. Photos stay in the photos folder.`)) return;
+    try {
+      await dbx.remove(`/items/${item.id}.json`);
+      await store.loadAll(true);
+      toast('Deleted');
+      location.hash = '#/vault';
+    } catch {
+      toast('Could not delete.');
+    }
+  };
+}
+
+function listingText(item, v) {
+  return [
+    `${item.year ? item.year + ' ' : ''}${item.name}${item.maker ? ' by ' + item.maker : ''}`,
+    '',
+    item.condition ? `Condition: ${item.condition}. Please see all photos for exact condition.` : 'Please see all photos for exact condition.',
+    item.notes ? item.notes : '',
+    'From a family collection. Smoke-free storage. Ships carefully packed.',
+    v.count ? `\n(Your pricing guide: list around ${money(v.premium)}, likely to sell near ${money(v.likely)}.)` : '',
+  ]
+    .filter((l) => l !== null)
+    .join('\n')
+    .trim();
+}
+
+async function screenSell() {
+  const items = await store.loadAll();
+  const sold = items.filter((i) => i.status === 'sold').sort((a, b) => (b.sale?.date || '').localeCompare(a.sale?.date || ''));
+  const candidates = items.filter((i) => i.status !== 'sold' && !i.keep && ['SELL SOON', 'WATCH', 'HOLD'].includes(advise(i).action));
+  const t = store.totals(items);
+  const revenue = sold.reduce((s, i) => s + (i.sale?.price || 0), 0);
+  $app.innerHTML = page(
+    'sell',
+    `<header class="top"><h1 class="display">SELL</h1></header>
+    <section class="card"><div class="stats">
+      <div><small>Revenue</small><b class="mono">${money(revenue)}</b></div>
+      <div><small>Realized profit</small><b class="mono teal-t">${money(t.realized)}</b></div>
+      <div><small>Items sold</small><b class="mono">${sold.length}</b></div></div></section>
+    <section><div class="label">PRICED, NOT MARKED KEEP</div><div class="stack">${candidates.map((i) => { const a = advise(i); const v = store.valuation(i); return `<a class="move" href="#/item/${i.id}"><span class="act sm ${actionColor[a.action]}">${a.action}</span><span class="grow"><b>${esc(i.name)}</b><small>Likely ${money(v.likely)}</small></span><span class="chev">›</span></a>`; }).join('') || '<small class="muted">Items appear here once they have sold prices logged and aren’t marked Keep.</small>'}</div></section>
+    <section><div class="label">SALES LOG</div><div class="stack">${sold.map((i) => { const profit = (i.sale?.net || 0) - (Number(i.cost) || 0); return `<a class="move" href="#/item/${i.id}"><span class="grow"><b>${esc(i.name)}</b><small>${esc(i.sale?.date || '')} · ${esc(i.sale?.where || '')}</small></span><span class="right"><b class="mono">${money(i.sale?.price)}</b><small class="${profit >= 0 ? 'teal-t' : 'red-t'}">${profit >= 0 ? '+' : ''}${money(profit)}</small></span></a>`; }).join('') || '<small class="muted">No sales yet.</small>'}</div></section>`,
+  );
+}
+
+function screenMarket() {
+  $app.innerHTML = page(
+    'market',
+    `<header class="top"><h1 class="display">MARKET</h1></header>
+    <div class="card"><h2>Coming after the beta</h2><p>Category trends and price alerts need a few months of the prices you log. Until then, every item's page has a <b>Check eBay sold</b> button.</p></div>`,
+  );
+}
+
+async function screenSettings() {
+  let who = '';
+  try {
+    const acc = await dbx.account();
+    who = acc.email;
+  } catch {}
+  $app.innerHTML = page(
+    '',
+    `<header class="top"><a class="icon-btn" href="#/home" aria-label="Back">${icon('back', 20, 2.2)}</a><h1 class="display">SETTINGS</h1><span></span></header>
+    <section class="card"><div class="label">DROPBOX</div><p>Connected${who ? ' as ' + esc(who) : ''}. Your collection is in <b>Dropbox/Apps/</b> under this app's folder.</p>
+      <button class="btn ghost" id="signout">Disconnect this device</button></section>
+    <section class="card"><div class="label">EXPORT</div><p>Download everything as a file you can open anywhere.</p>
+      <div class="two"><button class="btn ghost" id="json">JSON backup</button><button class="btn ghost" id="csv">Spreadsheet (CSV)</button></div></section>
+    <section class="card"><div class="label">ABOUT</div><p>${esc(BRAND.name)} · beta</p></section>`,
+  );
+  const dl = (blob, name) => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+  };
+  const stamp = new Date().toISOString().slice(0, 10);
+  document.getElementById('json').onclick = async () => dl(await store.exportAll(), `attic-backup-${stamp}.json`);
+  document.getElementById('csv').onclick = async () => dl(new Blob([store.toCsv(await store.loadAll(true))], { type: 'text/csv' }), `attic-${stamp}.csv`);
+  document.getElementById('signout').onclick = () => {
+    if (confirm('Disconnect Dropbox on this device? Your data stays in Dropbox.')) {
+      dbx.signOut();
+      route();
+    }
+  };
+}
+
+// ---------- router ----------
+async function route() {
+  if (!dbx.isConfigured()) return screenSetup();
+  if (!dbx.isSignedIn()) return screenSignIn();
+  const [path, qs] = (location.hash.slice(1) || '/home').split('?');
+  const params = new URLSearchParams(qs || '');
+  const parts = path.split('/').filter(Boolean);
+  try {
+    if (parts[0] === 'vault') await screenVault(params);
+    else if (parts[0] === 'scan') screenScan(params);
+    else if (parts[0] === 'item') await screenItem(parts[1]);
+    else if (parts[0] === 'sell') await screenSell();
+    else if (parts[0] === 'market') screenMarket();
+    else if (parts[0] === 'settings') await screenSettings();
+    else await screenHome();
+  } catch (err) {
+    console.error(err);
+    $app.innerHTML = page('', `<div class="card"><h2>Couldn't reach Dropbox</h2><p>${esc(err.message)}</p><button class="btn primary" onclick="location.reload()">Try again</button></div>`);
+  }
+  window.scrollTo(0, 0);
+}
+
+window.addEventListener('hashchange', route);
+(async () => {
+  try {
+    await dbx.handleRedirect();
+  } catch (e) {
+    toast(e.message);
+  }
+  route();
+})();
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
