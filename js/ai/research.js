@@ -6,7 +6,7 @@ const SYSTEM = `You research the resale value of vintage toys and collectibles f
 Use web search to find SOLD listings and AUCTION results (eBay sold listings, Heritage, Hake's, Worthpoint previews, auction archives) for the exact item described.
 Reply with JSON only:
 {"comps":[{"price":0,"currency":"USD","date":"YYYY-MM-DD or null","type":"sold|auction|asking","title":"","url":"","match":"exact|close|different","note":""}],"summary":""}
-Rules: every comp needs the source URL you actually found it at. Never invent or estimate a price. Current listings that haven't sold are "asking".
+Rules: US dollar prices only. Every comp needs the source URL you actually found it at. Never invent or estimate a price. Current listings that haven't sold are "asking".
 "match" compares to the family's item (variant, completeness, loose vs boxed, condition). Up to 12 comps, most recent first. "summary" is one or two plain sentences on what you found, including if results were thin.`;
 
 export function buildResearchRequest(item) {
@@ -41,7 +41,7 @@ export function parseComps(resp) {
       match: ['exact', 'close', 'different'].includes(c.match) ? c.match : 'close',
       note: String(c.note || '').trim(),
     }))
-    .filter((c) => c.price > 0 && /^https?:\/\//.test(c.url))
+    .filter((c) => c.price > 0 && /^https?:\/\//.test(c.url) && c.currency.toUpperCase() === 'USD')
     .slice(0, 12);
   return { comps, summary: String(data.summary || '').trim() };
 }

@@ -32,3 +32,20 @@ test('buildResearchRequest enables web search and describes the item', () => {
   assert.match(body.messages[0].content, /Tin robot/);
   assert.match(body.messages[0].content, /Yonezawa/);
 });
+
+test('parseComps reads JSON split across several text blocks (web search citations)', () => {
+  const full = JSON.stringify({ comps: [{ price: 80, type: 'sold', url: 'https://x', title: 'Tin robot, works' }], summary: 'One sold result found.' });
+  const cut = full.indexOf('robot') + 2;
+  const resp = { content: [{ type: 'text', text: full.slice(0, cut) }, { type: 'web_search_tool_result' }, { type: 'text', text: full.slice(cut) }] };
+  const r = parseComps(resp);
+  assert.ok(r, 'should parse');
+  assert.equal(r.comps[0].title, 'Tin robot, works');
+});
+test('parseComps drops prices that are not in US dollars', () => {
+  const r = parseComps({ content: [{ type: 'text', text: JSON.stringify({ comps: [
+    { price: 15000, currency: 'JPY', type: 'sold', url: 'https://jp' },
+    { price: 90, currency: 'USD', type: 'sold', url: 'https://us' },
+    { price: 70, type: 'sold', url: 'https://nocurrency' },
+  ] }) }] });
+  assert.deepEqual(r.comps.map((c) => c.price), [90, 70]);
+});

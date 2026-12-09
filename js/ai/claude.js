@@ -34,8 +34,9 @@ export async function callClaude(key, body) {
   return res.json();
 }
 
-// All text blocks of a Messages API response, joined.
-export const responseText = (resp) => (resp?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+// All text blocks of a Messages API response, joined with nothing in between:
+// with web search, one answer is split into several blocks around citations.
+export const responseText = (resp) => (resp?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
 
 // First balanced {...} in the text, parsed; null if none parses.
 export function extractJson(text) {
