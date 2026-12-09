@@ -72,7 +72,7 @@ Chosen 2026-12-09 (canvas page "Modern look v3"): **the ThroughPoint style with 
 - **Icons:** Phosphor duotone, set in see-through tiles (accent at 20% fill with a 2px border at 75%) with white icons. No solid saturated icon blocks.
 - **Accent roles:**
   - Violet #8B7CFF: AI, the budget chip, level and progress
-  - Coral #FF7A59: Scan, the camera and primary go-ahead (chosen over sunny yellow, lime and cyan)
+  - White #FFFFFF: Scan, the camera and primary go-ahead buttons, with dark text (chosen over yellow, coral, lime and cyan)
   - Mint #3DDC97: money up and confirmations
   - Pink #FF5FA2: his collection
   - Sky #4CC9F0: research and uncommon items
