@@ -2,6 +2,10 @@ import { BRAND } from './config.js';
 import * as dbx from './dropbox.js';
 import * as store from './store.js';
 import { loadAiSettings, saveAiSettings, loadLedger, saveLedger } from './ai/settings.js';
+import { callClaude } from './ai/claude.js';
+import { buildIdentifyRequest, parseIdentify } from './ai/identify.js';
+import { photoForAi } from './ai/images.js';
+import { guardedAiCall } from './ui/sheets.js';
 
 const $app = document.getElementById('app');
 const esc = (s) =>
@@ -221,9 +225,10 @@ function screenScan(params) {
     <div id="previews" class="previews"></div>
     <form id="form" class="form" hidden>
       ${one ? `
-      <button type="button" class="btn primary" id="lens">${icon('search', 20, 2.2)} Identify with Google Lens</button>
+      <button type="button" class="btn ai" id="aiscan">Identify with AI <span class="cost">~3¢</span></button>
+      <button type="button" class="btn ghost" id="lens">${icon('search', 20, 2.2)} Identify with Google Lens</button>
       <small class="muted hint">Opens your phone's share menu. Pick <b>Google Lens</b> (or the Google app), then come back and type what it found.</small>
-      <label>Name<input name="name" required placeholder="e.g. Tin wind-up robot"></label>
+      <label>Name (or let the AI fill it in)<input name="name" placeholder="e.g. Tin wind-up robot"></label>
       <div class="two"><label>Year or era<input name="year" placeholder="1960s"></label>
       <label>Category<select name="category"><option value="toy">Toy</option><option value="comic">Comic</option><option value="other">Other</option></select></label></div>
       <div class="two"><label>Condition<select name="condition"><option value="">—</option>${CONDITIONS.map((c) => `<option>${c}</option>`).join('')}</select></label>
@@ -259,28 +264,48 @@ function screenScan(params) {
         toast('Upload the photo in Google Lens, then type the name here.');
       }
     };
+  const oneItem = (fd, status) => ({
+    id: store.newId(),
+    createdAt: new Date().toISOString(),
+    name: (fd.get('name') || '').trim() || 'New find',
+    year: (fd.get('year') || '').trim(),
+    category: fd.get('category'),
+    condition: fd.get('condition'),
+    conditionSource: 'you',
+    box: (fd.get('box') || '').trim(),
+    legacy: fd.get('legacy') === 'on',
+    story: (fd.get('story') || '').trim(),
+    status,
+    comps: [],
+  });
+  const aiscan = document.getElementById('aiscan');
+  if (aiscan)
+    aiscan.onclick = async () => {
+      if (!pending.length) return toast('Take a photo first.');
+      aiscan.disabled = true;
+      aiscan.textContent = 'Saving photos…';
+      try {
+        const item = oneItem(new FormData(form), 'draft');
+        await store.addPhotos(item, pending);
+        await store.save(item);
+        location.hash = `#/item/${item.id}?ai=identify`;
+      } catch (err) {
+        console.error(err);
+        toast('Could not save. Check your connection and try again.');
+        aiscan.disabled = false;
+        aiscan.innerHTML = 'Identify with AI <span class="cost">~3¢</span>';
+      }
+    };
   form.onsubmit = async (e) => {
     e.preventDefault();
     const fd = new FormData(form);
+    if (one && !(fd.get('name') || '').trim()) return toast('Add a name, or tap Identify with AI.');
     const btn = document.getElementById('save');
     btn.disabled = true;
     btn.textContent = 'Saving to Dropbox…';
     try {
       if (one) {
-        const item = {
-          id: store.newId(),
-          createdAt: new Date().toISOString(),
-          name: fd.get('name').trim(),
-          year: fd.get('year').trim(),
-          category: fd.get('category'),
-          condition: fd.get('condition'),
-          conditionSource: 'you',
-          box: fd.get('box').trim(),
-          legacy: fd.get('legacy') === 'on',
-          story: fd.get('story').trim(),
-          status: 'owned',
-          comps: [],
-        };
+        const item = oneItem(fd, 'owned');
         await store.addPhotos(item, pending);
         await store.save(item);
         toast('Added to the vault');
@@ -316,7 +341,7 @@ function screenScan(params) {
 }
 
 // ---- Item detail ----
-async function screenItem(id) {
+async function screenItem(id, params = new URLSearchParams()) {
   await store.loadAll();
   const item = store.find(id);
   if (!item) {
@@ -333,7 +358,7 @@ async function screenItem(id) {
     <div class="pad">
       <div class="badges">${item.rarity ? `<span class="rar ${item.rarity.toLowerCase()}">${esc(item.rarity.toUpperCase())}</span>` : ''}${item.legacy ? '<span class="tag legacy">FROM HIS COLLECTION</span>' : ''}${item.status === 'draft' ? '<span class="tag">DRAFT</span>' : ''}</div>
       <h1>${esc(item.name || 'Untitled')}</h1>
-      <p class="muted">${[item.year, item.maker, item.condition && item.condition + ' (your call)', item.box].filter(Boolean).map(esc).join(' · ')}</p>
+      <p class="muted">${[item.year, item.maker, item.variant, item.condition && item.condition + ' (your call)', item.box].filter(Boolean).map(esc).join(' · ')}</p>
       ${item.story ? `<p class="story">“${esc(item.story)}”</p>` : ''}
 
       <section class="card">
@@ -355,6 +380,10 @@ async function screenItem(id) {
           <button class="btn primary">Save price</button>
         </form>
       </section>
+
+      <section class="card ai-card"><div class="label">AI</div>
+        <button type="button" class="btn ai" id="ai-id">Identify with AI <span class="cost">~3¢</span></button>
+        <div id="ai-out"></div></section>
 
       <section class="advice"><span class="act ${actionColor[a.action]}">${a.action}</span><p>${esc(a.why)}</p></section>
 
@@ -448,6 +477,71 @@ async function screenItem(id) {
     d.open = true;
     d.scrollIntoView({ behavior: 'smooth' });
   };
+  // ---- AI identify ----
+  const aiBtn = document.getElementById('ai-id');
+  const aiOut = document.getElementById('ai-out');
+  const resetAiBtn = () => {
+    aiBtn.disabled = false;
+    aiBtn.innerHTML = 'Identify with AI <span class="cost">~3¢</span>';
+  };
+  const runIdentify = async () => {
+    if (!item.photos?.length) return toast('Add a photo first (Edit details › Add more photos).');
+    aiBtn.disabled = true;
+    aiBtn.textContent = 'Preparing photos…';
+    try {
+      const images = await Promise.all(item.photos.slice(0, 4).map((p) => photoForAi(p)));
+      aiBtn.textContent = 'The AI is looking…';
+      const resp = await guardedAiCall('identify', item.name, (key) => callClaude(key, buildIdentifyRequest(images, item.story || '')));
+      if (!resp) return resetAiBtn();
+      const parsed = parseIdentify(resp);
+      if (!parsed || !parsed.candidates.length) {
+        aiOut.innerHTML = `<p class="muted">Couldn't read the AI's answer. Try again, or use Google Lens.</p>`;
+        return resetAiBtn();
+      }
+      renderCandidates(parsed.candidates);
+      resetAiBtn();
+    } catch (e) {
+      console.error(e);
+      toast(e.message || 'The AI step failed.');
+      resetAiBtn();
+    }
+  };
+  const BAR = { 'VERY HIGH': 5, HIGH: 4, MODERATE: 3, LOW: 2, 'IDENTIFICATION NEEDED': 1 };
+  const renderCandidates = (cands) => {
+    let pick = 0;
+    const draw = () => {
+      const c = cands[pick];
+      const bars = [1, 2, 3, 4, 5].map((n) => `<span class="${n <= BAR[c.confidence] ? 'on' : ''}"></span>`).join('');
+      aiOut.innerHTML = `<div class="cand">
+          <div class="label">${pick === 0 ? 'BEST MATCH' : 'YOUR PICK'}</div>
+          <h3>${esc(c.name || 'Unknown item')}</h3>
+          <p class="muted">${[c.maker, c.year, c.line, c.variant].filter(Boolean).map(esc).join(' · ')}</p>
+          <div class="conf"><span class="bars">${bars}</span> ${esc(c.confidence)}</div>
+          ${c.clues ? `<p class="clues">Clues: ${esc(c.clues)}</p>` : ''}
+          <p class="repro ${c.reproductionRisk === 'none seen' ? 'ok' : 'warn'}">${c.reproductionRisk === 'none seen' ? 'No reproduction signs spotted (not a guarantee)' : `Reproduction risk: ${esc(c.reproductionRisk)}. Worth a closer look.`}</p>
+        </div>
+        ${cands.length > 1 ? `<div class="label">OTHER POSSIBILITIES</div><div class="stack">${cands.map((x, i) => (i === pick ? '' : `<button type="button" class="alt" data-i="${i}">${esc(x.name)}<small>${esc(x.confidence)}</small></button>`)).join('')}</div>` : ''}
+        <div class="two"><button type="button" class="btn mint" id="ai-yes">That's it</button><button type="button" class="btn ghost" id="ai-no">Not it</button></div>`;
+      aiOut.querySelectorAll('.alt').forEach((b) => (b.onclick = () => { pick = Number(b.dataset.i); draw(); }));
+      document.getElementById('ai-no').onclick = () => (aiOut.innerHTML = '<p class="muted">No changes made. Edit details to type it in yourself.</p>');
+      document.getElementById('ai-yes').onclick = () => {
+        item.name = c.name || item.name;
+        if (c.maker) item.maker = c.maker;
+        if (c.year) item.year = c.year;
+        if (c.variant || c.line) item.variant = [c.line, c.variant].filter(Boolean).join(', ');
+        item.aiId = { at: new Date().toISOString(), confidence: c.confidence, clues: c.clues };
+        if (item.status === 'draft') item.status = 'owned';
+        persist('Saved the identification');
+      };
+    };
+    draw();
+  };
+  aiBtn.onclick = runIdentify;
+  if (params.get('ai') === 'identify') {
+    history.replaceState(null, '', `#/item/${item.id}`);
+    runIdentify();
+  }
+
   document.getElementById('keep').onclick = () => {
     item.keep = !item.keep;
     persist(item.keep ? 'Marked Keep' : 'Keep removed');
@@ -656,7 +750,7 @@ async function route() {
   try {
     if (parts[0] === 'vault') await screenVault(params);
     else if (parts[0] === 'scan') screenScan(params);
-    else if (parts[0] === 'item') await screenItem(parts[1]);
+    else if (parts[0] === 'item') await screenItem(parts[1], params);
     else if (parts[0] === 'sell') await screenSell();
     else if (parts[0] === 'market') screenMarket();
     else if (parts[0] === 'settings') await screenSettings();
