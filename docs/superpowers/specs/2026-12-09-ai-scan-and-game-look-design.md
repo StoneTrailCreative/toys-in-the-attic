@@ -64,15 +64,21 @@ Races between two devices at the same moment can undercount by a few cents. That
 
 ## The look
 
-Proposed in the mockups (canvas page "Game look v2"): **bright, chunky "toy UI"**.
+Chosen 2026-12-09 (canvas page "Modern look v3"): **the ThroughPoint style with fun accent colors.** The family said "this is better for now."
 
-- **Base and outlines:** a warm cream base (#FFF4DE), thick black outlines (3px) and hard offset shadows, so everything looks like a physical toy block.
-- **Candy accents:** yellow #FFD23F (primary, Scan), blue #2457E8, green #2BD47D (success, value up), red #FF5A4A, purple #8E5CFF (legacy, level).
-- **Type:** Lilita One for headings and prices, Nunito (heavy weights) for body, Press Start 2P pixel type only for tiny labels (LV, XP, section tags).
-- **Game layer:** a level badge with an XP bar, "Today's quests", "New loot", and collectible cards framed in rarity colors.
-- **AI cost visibility:** every AI button shows its cost (~3¢, ~15¢), the Home header shows a budget chip ($10/25), a toast appears at each $10 crossed, and a bottom-sheet prompt appears at the cap.
-
-Status: awaiting the family's reaction.
+- **Base:** a deep navy-black background (#0B0E1A), one soft radial glow at the top tinted per screen, a faint dot grid, and a vignette feel.
+- **Cards:** website-style cards (#131A2E, 1.5px hairline borders at 10% white, radius 18 to 28, deep shadows).
+- **Type:** Poppins 700 for headlines and prices, DM Sans 500 to 700 for body, small uppercase tracked section labels.
+- **Icons:** Phosphor duotone, set in see-through tiles (accent at 20% fill with a 2px border at 75%) with white icons. No solid saturated icon blocks.
+- **Accent roles:**
+  - Purple #A855F7: AI, the budget chip, level and progress
+  - Sunny yellow #FFD447: Scan, the camera and primary go-ahead
+  - Mint #3DDC97: money up and confirmations
+  - Pink #FF5FA2: his collection
+  - Sky #4CC9F0: research and uncommon items
+  - Amber #FFB347: problems, "needs price" and the cap warning
+- **Rarity:** Common (white), Uncommon (sky), Rare (purple), Grail (yellow), shown as tinted card art plus a small badge.
+- **AI cost visibility:** a cost pill on every AI button, the Home budget chip, a banner at each $10, and a bottom-sheet prompt at the cap with +$5 / +$10 / +$25 / Other.
 
 ## Left to the builder
 
