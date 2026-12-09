@@ -71,13 +71,13 @@ Chosen 2026-12-09 (canvas page "Modern look v3"): **the ThroughPoint style with 
 - **Type:** Poppins 700 for headlines and prices, DM Sans 500 to 700 for body, small uppercase tracked section labels.
 - **Icons:** Phosphor duotone, set in see-through tiles (accent at 20% fill with a 2px border at 75%) with white icons. No solid saturated icon blocks.
 - **Accent roles:**
-  - Purple #A855F7: AI, the budget chip, level and progress
-  - Sunny yellow #FFD447: Scan, the camera and primary go-ahead
+  - Violet #8B7CFF: AI, the budget chip, level and progress
+  - Sunny yellow #FFD447: Scan, the camera and primary go-ahead (alternatives under review: coral #FF7A59, lime #B6F35A, cyan #22D3EE)
   - Mint #3DDC97: money up and confirmations
   - Pink #FF5FA2: his collection
   - Sky #4CC9F0: research and uncommon items
   - Amber #FFB347: problems, "needs price" and the cap warning
-- **Rarity:** Common (white), Uncommon (sky), Rare (purple), Grail (yellow), shown as tinted card art plus a small badge.
+- **Rarity:** Common (white), Uncommon (sky), Rare (violet), Grail (yellow), shown as tinted card art plus a small badge.
 - **AI cost visibility:** a cost pill on every AI button, the Home budget chip, a banner at each $10, and a bottom-sheet prompt at the cap with +$5 / +$10 / +$25 / Other.
 
 ## Left to the builder
