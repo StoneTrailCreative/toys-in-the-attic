@@ -24,7 +24,7 @@ export function showCapSheet({ ledger, estimate, label }) {
         <div><div class="label">AI BUDGET</div><h2 id="cap-title">${ledger.extra ? 'Extra allowance used up' : 'Monthly cap reached'}</h2></div></div>
       <div class="meter amber"><span style="width:100%"></span></div>
       <p class="muted"><b>${usd(ledger.spent)}</b> of ${whole(limit)} used · resets ${resetLabel(ledger.month)}</p>
-      <p>${label ? `This AI step for <b>${esc(label)}</b>` : 'This AI step'} costs about <b>${formatCents(estimate).replace('~', '')}</b>. Go over your cap this month?</p>
+      <p>${label ? `This AI step for <b>${esc(label)}</b>` : 'This AI step'} costs up to about <b>${formatCents(estimate).replace('~', '')}</b>. Go over your cap this month?</p>
       <div class="choices" role="group" aria-label="How much extra to allow">
         ${[5, 10, 25].map((n) => `<button type="button" data-amt="${n}" aria-pressed="${n === 10}">+$${n}</button>`).join('')}
         <button type="button" data-amt="other" aria-pressed="false">Other</button>
