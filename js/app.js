@@ -1,4 +1,5 @@
 import { BRAND } from './config.js';
+import { icon as phIcon, tile } from './ui/icons.js';
 import * as dbx from './dropbox.js';
 import * as store from './store.js';
 import { loadAiSettings, saveAiSettings, loadLedger, saveLedger } from './ai/settings.js';
@@ -12,24 +13,13 @@ const $app = document.getElementById('app');
 const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const money = (n) => (n == null || isNaN(n) ? '—' : '$' + Math.round(n).toLocaleString('en-US'));
-const range = (v) => (v.count ? `${money(v.low)}–${money(v.high).slice(1)}` : 'Needs price');
+const range = (v) => (!v.count ? 'Needs price' : v.low === v.high ? money(v.low) : `${money(v.low)}–${money(v.high).slice(1)}`);
 const CONDITIONS = ['Mint', 'Near Mint', 'Excellent', 'Very Good', 'Good', 'Fair', 'Poor', 'Parts Only'];
 const RARITY = ['Common', 'Uncommon', 'Rare', 'Grail'];
 
 // ---------- icons ----------
-const ICON = {
-  home: '<path d="M3 11l9-7 9 7v9H3z"/>',
-  vault: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="12" cy="12" r="3"/>',
-  scan: '<path d="M4 8V5h3M17 5h3v3M20 16v3h-3M7 19H4v-3"/><circle cx="12" cy="12" r="3.5"/>',
-  market: '<path d="M3 17l5-5 4 4 8-8"/><path d="M15 8h5v5"/>',
-  sell: '<path d="M20 12l-8 8-9-9V3h8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
-  back: '<path d="M15 5l-7 7 7 7"/>',
-  toy: '<rect x="5" y="6" width="14" height="13" rx="2"/><circle cx="9.5" cy="11" r="1.5"/><circle cx="14.5" cy="11" r="1.5"/><path d="M9 15h6"/>',
-  search: '<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',
-  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',
-};
-const icon = (name, size = 24, sw = 2) =>
-  `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${ICON[name]}</svg>`;
+const ICON_MAP = { home: 'house', vault: 'vault', scan: 'scan', market: 'trend-up', sell: 'tag', back: 'caret-left', toy: 'robot', search: 'magnifying-glass', gear: 'gear' };
+const icon = (name, size = 24) => phIcon(ICON_MAP[name] || name, size);
 
 // ---------- toast ----------
 let toastTimer;
@@ -116,24 +106,30 @@ function screenSignIn() {
   document.getElementById('signin').onclick = () => dbx.signIn();
 }
 
+const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; };
 async function screenHome() {
-  const items = await store.loadAll();
+  const [items, ledger] = await Promise.all([store.loadAll(), loadLedger().catch(() => null)]);
   const t = store.totals(items);
+  const limit = ledger ? ledger.cap + ledger.extra : 0;
+  const chip = ledger
+    ? `<a class="budget ${ledger.spent >= limit ? 'over' : ''}" href="#/settings" aria-label="AI budget this month">${phIcon('sparkle', 18, '#D9D4FF')}AI $${Math.floor(ledger.spent)} / $${Math.round(limit)}</a>`
+    : '';
   const owned = items.filter((i) => i.status !== 'sold');
   const noStory = owned.filter((i) => i.legacy && !i.story).length;
   const drafts = owned.filter((i) => i.status === 'draft').length;
   const recent = owned.slice(0, 6);
-  const move = (href, dot, title, sub) =>
-    `<a class="move" href="${href}"><span class="dot ${dot}"></span><span class="grow"><b>${title}</b><small>${sub}</small></span><span class="chev">›</span></a>`;
+  const TILE = { orange: ['magnifying-glass', 'amber'], purple: ['pencil-simple', 'pink'], yellow: ['scan', 'violet'], sky: ['package', 'sky'] };
+  const move = (href, kind, title, sub) =>
+    `<a class="move" href="${href}">${tile(TILE[kind][0], TILE[kind][1])}<span class="grow"><b>${title}</b><small>${sub}</small></span><span class="chev">${phIcon('caret-right', 18)}</span></a>`;
   const moves = [
-    drafts ? move('#/vault?f=draft', 'orange', 'Finish group-scan drafts', `${drafts} item${drafts > 1 ? 's' : ''} waiting for a name`) : '',
+    drafts ? move('#/vault?f=draft', 'sky', 'Finish group-scan drafts', `${drafts} item${drafts > 1 ? 's' : ''} waiting for a name`) : '',
     t.needPrice ? move('#/vault?f=needprice', 'orange', 'Log sold prices', `${t.needPrice} item${t.needPrice > 1 ? 's have' : ' has'} no price yet`) : '',
     noStory ? move('#/vault?f=legacy', 'purple', 'Add a story', `${noStory} item${noStory > 1 ? 's' : ''} from the original collection`) : '',
-    !items.length ? move('#/scan', 'yellow', 'Scan your first toy', 'Tap the yellow button below') : '',
+    !items.length ? move('#/scan', 'yellow', 'Scan your first toy', 'Tap the white Scan button below') : '',
   ].join('');
   $app.innerHTML = page(
     'home',
-    `<header class="top"><div class="logo">${esc(BRAND.name)}</div><a class="icon-btn" href="#/settings" aria-label="Settings">${icon('gear', 22)}</a></header>
+    `<header class="top"><div><div class="label">${esc(BRAND.name)}</div><h1>${greeting()}</h1></div><div style="display:flex;gap:8px">${chip}<a class="icon-btn" href="#/settings" aria-label="Settings">${icon('gear', 22)}</a></div></header>
     <section class="card value">
       <div class="label">VAULT VALUE</div>
       <div class="big-num">${money(t.value)}</div>
@@ -187,14 +183,14 @@ async function screenVault(params) {
   const list = applyFilter(items, f, q);
   $app.innerHTML = page(
     'vault',
-    `<header class="top"><h1 class="display">THE VAULT</h1><span class="mono muted">${items.filter((i) => i.status !== 'sold').length} items</span></header>
+    `<header class="top"><h1 class="display">The Vault</h1><span class="mono muted">${items.filter((i) => i.status !== 'sold').length} items</span></header>
     <label class="search">${icon('search', 18)}<span class="sr">Search the vault</span><input id="q" value="${esc(q)}" placeholder="Search name, year, box…"></label>
     <div class="chips" role="group" aria-label="Filter">${FILTERS.map(([k, l]) => `<a class="chip ${f === k ? 'on' : ''} ${k === 'legacy' ? 'legacy' : ''}" href="#/vault?f=${k}">${l}</a>`).join('')}</div>
     ${list.length ? `<div class="grid">${list
       .map((i) => {
         const v = store.valuation(i);
-        return `<a class="toycard" href="#/item/${i.id}"><span class="hang"></span>${photoBox(i)}
-          ${i.legacy ? '<span class="stamp" title="From his collection">TA</span>' : ''}
+        return `<a class="toycard r-${(i.rarity || 'common').toLowerCase()}" href="#/item/${i.id}">${photoBox(i)}
+          ${i.legacy ? '<span class="his" aria-label="From his collection">HIS</span>' : ''}
           <b>${esc(i.name || 'Untitled')}</b>
           <span class="row"><small>${esc(i.year || '')}</small>${i.rarity ? `<span class="rar ${i.rarity.toLowerCase()}">${esc(i.rarity.toUpperCase())}</span>` : ''}</span>
           <span class="mono ${v.count ? '' : 'needs'}">${i.status === 'sold' ? 'Sold ' + money(i.sale?.price) : range(v)}</span></a>`;
@@ -214,7 +210,7 @@ function screenScan(params) {
   const one = mode === 'one';
   $app.innerHTML = page(
     'scan',
-    `<header class="top"><h1 class="display">SCAN</h1>
+    `<header class="top"><h1 class="display">Scan</h1>
       <div class="seg" role="group" aria-label="Scan mode"><a href="#/scan?mode=one" class="${one ? 'on' : ''}">One item</a><a href="#/scan?mode=group" class="${one ? '' : 'on'}">Group</a></div></header>
     <label class="capture">
       <input id="cam" type="file" accept="image/*" capture="environment" ${one ? 'multiple' : ''}>
@@ -640,7 +636,7 @@ async function screenSell() {
   const revenue = sold.reduce((s, i) => s + (i.sale?.price || 0), 0);
   $app.innerHTML = page(
     'sell',
-    `<header class="top"><h1 class="display">SELL</h1></header>
+    `<header class="top"><h1 class="display">Sell</h1></header>
     <section class="card"><div class="stats">
       <div><small>Revenue</small><b class="mono">${money(revenue)}</b></div>
       <div><small>Realized profit</small><b class="mono teal-t">${money(t.realized)}</b></div>
@@ -653,7 +649,7 @@ async function screenSell() {
 function screenMarket() {
   $app.innerHTML = page(
     'market',
-    `<header class="top"><h1 class="display">MARKET</h1></header>
+    `<header class="top"><h1 class="display">Market</h1></header>
     <div class="card"><h2>Coming after the beta</h2><p>Category trends and price alerts need a few months of the prices you log. Until then, every item's page has a <b>Check eBay sold</b> button.</p></div>`,
   );
 }
@@ -667,7 +663,7 @@ async function screenSettings() {
   const [ai, ledger] = await Promise.all([loadAiSettings().catch(() => ({ key: null })), loadLedger().catch(() => null)]);
   $app.innerHTML = page(
     '',
-    `<header class="top"><a class="icon-btn" href="#/home" aria-label="Back">${icon('back', 20, 2.2)}</a><h1 class="display">SETTINGS</h1><span></span></header>
+    `<header class="top"><a class="icon-btn" href="#/home" aria-label="Back">${icon('back', 20, 2.2)}</a><h1 class="display">Settings</h1><span></span></header>
     <section class="card"><div class="label">DROPBOX</div><p>Connected${who ? ' as ' + esc(who) : ''}. Your collection is in <b>Dropbox/Apps/</b> under this app's folder.</p>
       <button class="btn ghost" id="signout">Disconnect this device</button></section>
     ${aiCard(ai, ledger)}
