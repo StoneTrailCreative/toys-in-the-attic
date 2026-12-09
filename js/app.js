@@ -1,6 +1,7 @@
 import { BRAND } from './config.js';
 import * as dbx from './dropbox.js';
 import * as store from './store.js';
+import { loadAiSettings, saveAiSettings, loadLedger, saveLedger } from './ai/settings.js';
 
 const $app = document.getElementById('app');
 const esc = (s) =>
@@ -519,11 +520,13 @@ async function screenSettings() {
     const acc = await dbx.account();
     who = acc.email;
   } catch {}
+  const [ai, ledger] = await Promise.all([loadAiSettings().catch(() => ({ key: null })), loadLedger().catch(() => null)]);
   $app.innerHTML = page(
     '',
     `<header class="top"><a class="icon-btn" href="#/home" aria-label="Back">${icon('back', 20, 2.2)}</a><h1 class="display">SETTINGS</h1><span></span></header>
     <section class="card"><div class="label">DROPBOX</div><p>Connected${who ? ' as ' + esc(who) : ''}. Your collection is in <b>Dropbox/Apps/</b> under this app's folder.</p>
       <button class="btn ghost" id="signout">Disconnect this device</button></section>
+    ${aiCard(ai, ledger)}
     <section class="card"><div class="label">LINK ANOTHER DEVICE</div><p>Connect a phone or a family member's device to this same collection without signing in to Dropbox on it. You'll get a QR code to scan; it works once.</p>
       <button class="btn primary" id="link">Show a link QR code</button></section>
     <section class="card"><div class="label">EXPORT</div><p>Download everything as a file you can open anywhere.</p>
@@ -540,6 +543,7 @@ async function screenSettings() {
   document.getElementById('json').onclick = async () => dl(await store.exportAll(), `attic-backup-${stamp}.json`);
   document.getElementById('csv').onclick = async () => dl(new Blob([store.toCsv(await store.loadAll(true))], { type: 'text/csv' }), `attic-${stamp}.csv`);
   document.getElementById('link').onclick = () => dbx.startLink();
+  wireAiCard(ai, ledger);
   document.getElementById('signout').onclick = () => {
     if (confirm('Disconnect Dropbox on this device? Your data stays in Dropbox.')) {
       dbx.signOut();
@@ -588,6 +592,57 @@ async function screenRedeem(params) {
     toast(e.message);
   }
   route();
+}
+
+// ---------- AI settings card ----------
+const maskKey = (k) => (k ? `${k.slice(0, 7)}…${k.slice(-4)}` : 'Not set');
+function resetLabel(month) {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(y, m, 1).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+function aiCard(ai, ledger) {
+  if (!ledger) return `<section class="card"><div class="label">AI</div><p>Couldn't load AI settings from Dropbox.</p></section>`;
+  const limit = ledger.cap + ledger.extra;
+  const pct = Math.min(100, Math.round((ledger.spent / limit) * 100));
+  return `<section class="card"><div class="label">AI</div>
+    <p>Key: <b class="mono">${esc(maskKey(ai.key))}</b>. It's stored in your Dropbox app folder, never on GitHub.</p>
+    <form id="aikey" class="form"><label>Anthropic API key<input name="key" type="password" autocomplete="off" placeholder="sk-ant-…"></label>
+      <button class="btn ghost">Save key</button></form>
+    <div class="meter"><span style="width:${pct}%"></span></div>
+    <p class="muted">${money2(ledger.spent)} of ${money(limit)} used this month${ledger.extra ? ` (cap ${money(ledger.cap)} + ${money(ledger.extra)} extra)` : ''} · resets ${resetLabel(ledger.month)}</p>
+    <form id="aicap" class="form"><label>Monthly cap ($)<input name="cap" type="number" min="1" step="1" value="${ledger.cap}" inputmode="numeric"></label>
+      <button class="btn ghost">Save cap</button></form>
+  </section>`;
+}
+const money2 = (n) => '$' + (n || 0).toFixed(2);
+function wireAiCard(ai, ledger) {
+  const keyForm = document.getElementById('aikey');
+  if (keyForm)
+    keyForm.onsubmit = async (e) => {
+      e.preventDefault();
+      const key = new FormData(keyForm).get('key').trim();
+      if (!key) return toast('Paste the key first.');
+      try {
+        await saveAiSettings({ key });
+        toast('AI key saved');
+        screenSettings();
+      } catch {
+        toast('Could not save the key.');
+      }
+    };
+  const capForm = document.getElementById('aicap');
+  if (capForm)
+    capForm.onsubmit = async (e) => {
+      e.preventDefault();
+      const cap = Math.max(1, Math.round(Number(new FormData(capForm).get('cap')) || 25));
+      try {
+        await saveLedger({ ...(await loadLedger()), cap });
+        toast(`Monthly cap set to ${money(cap)}`);
+        screenSettings();
+      } catch {
+        toast('Could not save the cap.');
+      }
+    };
 }
 
 // ---------- router ----------

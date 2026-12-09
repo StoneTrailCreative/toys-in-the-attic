@@ -157,7 +157,11 @@ export async function download(path) {
     method: 'POST',
     headers: { Authorization: `Bearer ${await token()}`, 'Dropbox-API-Arg': apiArg({ path }) },
   });
-  if (!res.ok) throw new Error(`Download failed (${res.status})`);
+  if (!res.ok) {
+    const err = new Error(`Download failed (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
   return res;
 }
 
