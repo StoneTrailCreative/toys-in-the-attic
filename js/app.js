@@ -4,6 +4,7 @@ import * as store from './store.js';
 import { loadAiSettings, saveAiSettings, loadLedger, saveLedger } from './ai/settings.js';
 import { callClaude } from './ai/claude.js';
 import { buildIdentifyRequest, parseIdentify } from './ai/identify.js';
+import { buildResearchRequest, parseComps } from './ai/research.js';
 import { photoForAi } from './ai/images.js';
 import { guardedAiCall } from './ui/sheets.js';
 
@@ -371,7 +372,7 @@ async function screenItem(id, params = new URLSearchParams()) {
 
       <section>
         <div class="label">PRICES YOU LOGGED</div>
-        <div class="comps">${(item.comps || []).map((c, n) => `<div class="comp"><b class="mono">${money(c.price)}</b><small>${esc(c.type.toUpperCase())}${c.date ? ' · ' + esc(c.date) : ''}</small>${c.note ? `<small>${esc(c.note)}</small>` : ''}<button class="x" data-del-comp="${n}" aria-label="Remove this price">×</button></div>`).join('') || '<small class="muted">None yet.</small>'}</div>
+        <div class="comps">${(item.comps || []).map((c, n) => `<div class="comp"><b class="mono">${money(c.price)}</b><small>${esc(c.type.toUpperCase())}${c.date ? ' · ' + esc(c.date) : ''}</small>${c.note ? `<small>${esc(c.note)}</small>` : ''}${c.url ? `<a class="src" href="${esc(c.url)}" target="_blank" rel="noopener">source</a>` : ''}<button class="x" data-del-comp="${n}" aria-label="Remove this price">×</button></div>`).join('') || '<small class="muted">None yet.</small>'}</div>
         <div class="two"><a class="btn outline" href="${ebay}" target="_blank" rel="noopener">Check eBay sold</a><button class="btn ghost" id="addcomp">+ Add a price</button></div>
         <form id="compform" class="form" hidden>
           <div class="two"><label>Price ($)<input name="price" type="number" step="0.01" min="0" required inputmode="decimal"></label>
@@ -383,7 +384,9 @@ async function screenItem(id, params = new URLSearchParams()) {
 
       <section class="card ai-card"><div class="label">AI</div>
         <button type="button" class="btn ai" id="ai-id">Identify with AI <span class="cost">~3¢</span></button>
-        <div id="ai-out"></div></section>
+        <div id="ai-out"></div>
+        ${item.name && item.name !== 'New find' && !/^Draft \d+ of \d+$/.test(item.name) ? `<button type="button" class="btn ai" id="ai-res">Find sold prices with AI <span class="cost">~15¢</span></button>` : '<small class="muted">Name the item first, then the AI can look up sold prices.</small>'}
+        <div id="res-out"></div></section>
 
       <section class="advice"><span class="act ${actionColor[a.action]}">${a.action}</span><p>${esc(a.why)}</p></section>
 
@@ -536,6 +539,53 @@ async function screenItem(id, params = new URLSearchParams()) {
     };
     draw();
   };
+  // ---- AI sold-price research ----
+  const resBtn = document.getElementById('ai-res');
+  const resOut = document.getElementById('res-out');
+  const resetResBtn = () => {
+    resBtn.disabled = false;
+    resBtn.innerHTML = 'Find sold prices with AI <span class="cost">~15¢</span>';
+  };
+  if (resBtn)
+    resBtn.onclick = async () => {
+      resBtn.disabled = true;
+      resBtn.textContent = 'Searching sold listings…';
+      try {
+        const resp = await guardedAiCall('research', item.name, (key) => callClaude(key, buildResearchRequest(item)));
+        if (!resp) return resetResBtn();
+        const found = parseComps(resp);
+        resetResBtn();
+        if (!found) {
+          resOut.innerHTML = `<p class="muted">Couldn't read the AI's answer. Try again later.</p>`;
+          return;
+        }
+        if (!found.comps.length) {
+          resOut.innerHTML = `<p class="muted">${esc(found.summary || 'No sold prices with sources were found.')}</p>`;
+          return;
+        }
+        const checked = (c) => (c.type !== 'asking' && c.match !== 'different');
+        resOut.innerHTML = `${found.summary ? `<p class="muted">${esc(found.summary)}</p>` : ''}
+          <div class="label">TICK THE ONES THAT MATCH YOUR ITEM</div>
+          <div class="stack">${found.comps.map((c, i) => `<label class="comprow"><input type="checkbox" data-i="${i}" ${checked(c) ? 'checked' : ''}>
+            <span class="grow"><b class="mono">${money(c.price)}</b> <span class="chip-sm ${c.type}">${esc(c.type)}</span> <span class="chip-sm m-${c.match}">${esc(c.match)}</span>
+            <small>${esc(c.title)}${c.date ? ' · ' + esc(c.date) : ''}</small></span>
+            <a href="${esc(c.url)}" target="_blank" rel="noopener" class="src">source</a></label>`).join('')}</div>
+          <small class="muted">Asking prices are saved for reference but never count toward the value.</small>
+          <button type="button" class="btn mint" id="res-save">Save ticked prices</button>`;
+        document.getElementById('res-save').onclick = () => {
+          const picked = [...resOut.querySelectorAll('input[data-i]:checked')].map((b) => found.comps[Number(b.dataset.i)]);
+          if (!picked.length) return toast('Tick at least one.');
+          item.comps = item.comps || [];
+          for (const c of picked)
+            item.comps.push({ price: c.price, type: c.type, date: c.date, note: [c.title, c.match !== 'exact' ? `${c.match} match` : ''].filter(Boolean).join(' · '), url: c.url, source: 'ai', added: new Date().toISOString() });
+          persist(`Saved ${picked.length} price${picked.length > 1 ? 's' : ''}`);
+        };
+      } catch (e) {
+        console.error(e);
+        toast(e.message || 'The AI step failed.');
+        resetResBtn();
+      }
+    };
   aiBtn.onclick = runIdentify;
   if (params.get('ai') === 'identify') {
     history.replaceState(null, '', `#/item/${item.id}`);
