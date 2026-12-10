@@ -3,11 +3,7 @@ import { icon as phIcon, tile } from './ui/icons.js';
 import * as dbx from './dropbox.js';
 import * as store from './store.js';
 import { loadAiSettings, saveAiSettings, loadLedger, saveLedger } from './ai/settings.js';
-import { callClaude } from './ai/claude.js';
-import { buildIdentifyRequest, parseIdentify } from './ai/identify.js';
-import { buildResearchRequest, parseComps } from './ai/research.js';
-import { photoForAi } from './ai/images.js';
-import { guardedAiCall } from './ui/sheets.js';
+import { findOut, mountResultCard } from './ui/addflow.js';
 
 const $app = document.getElementById('app');
 const esc = (s) =>
@@ -203,9 +199,107 @@ async function screenVault(params) {
 }
 
 // ---- Scan / add ----
+const steps = (n) => `<ol class="steps" aria-label="Step ${n} of 3">${['Snap', 'Find out', 'Save'].map((t, i) => `<li class="${i + 1 < n ? 'done' : i + 1 === n ? 'now' : ''}"><span>${i + 1}</span>${t}</li>`).join('')}</ol>`;
+const SHOTS = ['Front', 'Back', 'Stamp (if any)'];
+function screenScanOne() {
+  const shots = [];
+  $app.innerHTML = page(
+    'scan',
+    `<header class="top"><h1 class="display">Scan</h1>
+      <div class="seg" role="group" aria-label="Scan mode"><a href="#/scan?mode=one" class="on">One toy</a><a href="#/scan?mode=group">Group</a></div></header>
+    <div id="flow"></div>`,
+  );
+  const flow = document.getElementById('flow');
+  const stepSnap = () => {
+    const next = SHOTS[Math.min(shots.length, SHOTS.length - 1)];
+    flow.innerHTML = `${steps(1)}
+      <label class="capture"><input id="cam" type="file" accept="image/*" capture="environment">
+        ${icon('scan', 40)}<b>${shots.length ? 'Take another photo' : 'Take a photo'}</b><small>${shots.length < SHOTS.length ? `Next: ${next}` : 'Add more angles if you like'}</small></label>
+      <div class="shot-chips">${SHOTS.map((t, i) => `<span class="${i < shots.length ? 'done' : i === shots.length ? 'next' : ''}">${i < shots.length ? '✓ ' : ''}${t}</span>`).join('')}</div>
+      <div class="previews">${shots.map((f) => `<img src="${URL.createObjectURL(f)}" alt="Your photo">`).join('')}</div>
+      <label class="btn ghost file-btn"><input id="gal" type="file" accept="image/*" multiple>Choose from gallery</label>
+      <button type="button" class="btn primary big" id="next" ${shots.length ? '' : 'disabled'}>Next</button>`;
+    const add = (files) => {
+      shots.push(...files);
+      stepSnap();
+    };
+    document.getElementById('cam').onchange = (e) => add([...e.target.files]);
+    document.getElementById('gal').onchange = (e) => add([...e.target.files]);
+    document.getElementById('next').onclick = stepFind;
+  };
+  const stepFind = () => {
+    flow.innerHTML = `${steps(2)}
+      <div class="previews">${shots.map((f) => `<img src="${URL.createObjectURL(f)}" alt="Your photo">`).join('')}</div>
+      <button type="button" class="btn ai big" id="find">Find out what it is <span class="cost">~18¢</span></button>
+      <p class="muted center-text" id="status">The AI looks at your photos, then checks what it sells for.</p>
+      <details class="card"><summary>I know what it is (free)</summary>
+        <form id="manual" class="form"><label>Name<input name="name" required placeholder="e.g. Tin wind-up robot"></label>
+        <label class="check"><input type="checkbox" name="legacy" checked> From his collection</label>
+        <button class="btn primary">Save to the vault</button></form></details>
+      <button type="button" class="link" id="back">Back to photos</button>`;
+    document.getElementById('back').onclick = stepSnap;
+    let draft = null;
+    const saveDraft = async () => {
+      if (draft) return draft;
+      const d = { id: store.newId(), createdAt: new Date().toISOString(), name: 'New find', category: 'toy', legacy: true, status: 'draft', comps: [] };
+      await store.addPhotos(d, shots);
+      draft = await store.save(d);
+      return draft;
+    };
+    document.getElementById('manual').onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        const d = await saveDraft();
+        const saved = await store.save({ ...d, name: fd.get('name').trim(), legacy: fd.get('legacy') === 'on', status: 'owned' });
+        toast('Added to the vault');
+        location.hash = `#/item/${saved.id}`;
+      } catch (err) {
+        console.error(err);
+        toast('Could not save. Check your connection and try again.');
+      }
+    };
+    const findBtn = document.getElementById('find');
+    const status = document.getElementById('status');
+    findBtn.onclick = async () => {
+      findBtn.disabled = true;
+      status.textContent = 'Saving your photos…';
+      try {
+        const d = await saveDraft();
+        const result = await findOut(d, { onStep: (s) => (status.textContent = s === 'look' ? 'Looking at your photos…' : 'Checking what it sells for…') });
+        if (!result) {
+          findBtn.disabled = false;
+          status.textContent = 'Not looked up. Your photos are saved as a draft in the Vault.';
+          return;
+        }
+        stepSave(d, result);
+      } catch (err) {
+        console.error(err);
+        toast(err.message || 'Something went wrong. Try again.');
+        findBtn.disabled = false;
+        status.textContent = draft ? 'Your photos are saved as a draft. Tap to try again.' : 'Tap to try again.';
+      }
+    };
+  };
+  const stepSave = (d, result) => {
+    flow.innerHTML = `${steps(3)}<div id="card"></div>`;
+    mountResultCard(document.getElementById('card'), d, result, {
+      photoUrl: shots[0] ? URL.createObjectURL(shots[0]) : '',
+      onError: (e) => toast(e.message || 'Something went wrong. Try again.'),
+      onSaved: (saved) => {
+        flow.innerHTML = `${steps(4)}<div class="card done-card"><div class="label">SAVED TO THE VAULT</div><h3>${esc(saved.name)}</h3>
+          <a class="btn primary big" href="#/scan?mode=one&t=${Date.now()}">Scan the next toy</a>
+          <a class="btn ghost" href="#/item/${saved.id}">See its page</a></div>`;
+      },
+    });
+  };
+  stepSnap();
+}
+
 let pending = []; // File objects captured this session
 function screenScan(params) {
   const mode = params.get('mode') || 'one';
+  if (mode === 'one') return screenScanOne();
   pending = [];
   const one = mode === 'one';
   $app.innerHTML = page(
@@ -379,10 +473,10 @@ async function screenItem(id, params = new URLSearchParams()) {
       </section>
 
       <section class="card ai-card"><div class="label">AI</div>
-        <button type="button" class="btn ai" id="ai-id">Identify with AI <span class="cost">~3¢</span></button>
+        <button type="button" class="btn ai" id="ai-find">Find out what it is <span class="cost">~18¢</span></button>
+        <small class="muted" id="ai-status"></small>
         <div id="ai-out"></div>
-        ${item.name && item.name !== 'New find' && !/^Draft \d+ of \d+$/.test(item.name) ? `<button type="button" class="btn ai" id="ai-res">Find sold prices with AI <span class="cost">~15¢</span></button>` : '<small class="muted">Name the item first, then the AI can look up sold prices.</small>'}
-        <div id="res-out"></div></section>
+</section>
 
       <section class="advice"><span class="act ${actionColor[a.action]}">${a.action}</span><p>${esc(a.why)}</p></section>
 
@@ -476,117 +570,36 @@ async function screenItem(id, params = new URLSearchParams()) {
     d.open = true;
     d.scrollIntoView({ behavior: 'smooth' });
   };
-  // ---- AI identify ----
-  const aiBtn = document.getElementById('ai-id');
-  const aiOut = document.getElementById('ai-out');
-  const resetAiBtn = () => {
-    aiBtn.disabled = false;
-    aiBtn.innerHTML = 'Identify with AI <span class="cost">~3¢</span>';
-  };
-  const runIdentify = async () => {
+  // ---- AI: find out what it is ----
+  const findBtn = document.getElementById('ai-find');
+  const aiStatus = document.getElementById('ai-status');
+  findBtn.onclick = async () => {
     if (!item.photos?.length) return toast('Add a photo first (Edit details › Add more photos).');
-    aiBtn.disabled = true;
-    aiBtn.textContent = 'Preparing photos…';
+    findBtn.disabled = true;
     try {
-      const images = await Promise.all(item.photos.slice(0, 4).map((p) => photoForAi(p)));
-      aiBtn.textContent = 'The AI is looking…';
-      const resp = await guardedAiCall('identify', item.name, (key) => callClaude(key, buildIdentifyRequest(images, item.story || '')));
-      if (!resp) return resetAiBtn();
-      const parsed = parseIdentify(resp);
-      if (!parsed || !parsed.candidates.length) {
-        aiOut.innerHTML = `<p class="muted">Couldn't read the AI's answer. Try again, or use Google Lens.</p>`;
-        return resetAiBtn();
-      }
-      renderCandidates(parsed.candidates);
-      resetAiBtn();
+      const result = await findOut(item, { onStep: (st) => (aiStatus.textContent = st === 'look' ? 'Looking at your photos…' : 'Checking what it sells for…') });
+      aiStatus.textContent = '';
+      findBtn.disabled = false;
+      if (!result) return;
+      findBtn.hidden = true;
+      const firstPhoto = document.querySelector('.gallery img');
+      mountResultCard(document.getElementById('ai-out'), item, result, {
+        photoUrl: firstPhoto?.src || '',
+        onError: (e) => toast(e.message || 'Something went wrong. Try again.'),
+        onSaved: () => { toast('Saved'); screenItem(id); },
+      });
     } catch (e) {
       console.error(e);
-      toast(e.message || 'The AI step failed.');
-      resetAiBtn();
+      toast(e.message || 'Something went wrong. Try again.');
+      aiStatus.textContent = '';
+      findBtn.disabled = false;
     }
   };
-  const BAR = { 'VERY HIGH': 5, HIGH: 4, MODERATE: 3, LOW: 2, 'IDENTIFICATION NEEDED': 1 };
-  const renderCandidates = (cands) => {
-    let pick = 0;
-    const draw = () => {
-      const c = cands[pick];
-      const bars = [1, 2, 3, 4, 5].map((n) => `<span class="${n <= BAR[c.confidence] ? 'on' : ''}"></span>`).join('');
-      aiOut.innerHTML = `<div class="cand">
-          <div class="label">${pick === 0 ? 'BEST MATCH' : 'YOUR PICK'}</div>
-          <h3>${esc(c.name || 'Unknown item')}</h3>
-          <p class="muted">${[c.maker, c.year, c.line, c.variant].filter(Boolean).map(esc).join(' · ')}</p>
-          <div class="conf"><span class="bars">${bars}</span> ${esc(c.confidence)}</div>
-          ${c.clues ? `<p class="clues">Clues: ${esc(c.clues)}</p>` : ''}
-          <p class="repro ${c.reproductionRisk === 'none seen' ? 'ok' : 'warn'}">${c.reproductionRisk === 'none seen' ? 'No reproduction signs spotted (not a guarantee)' : `Reproduction risk: ${esc(c.reproductionRisk)}. Worth a closer look.`}</p>
-        </div>
-        ${cands.length > 1 ? `<div class="label">OTHER POSSIBILITIES</div><div class="stack">${cands.map((x, i) => (i === pick ? '' : `<button type="button" class="alt" data-i="${i}">${esc(x.name)}<small>${esc(x.confidence)}</small></button>`)).join('')}</div>` : ''}
-        <div class="two"><button type="button" class="btn mint" id="ai-yes">That's it</button><button type="button" class="btn ghost" id="ai-no">Not it</button></div>`;
-      aiOut.querySelectorAll('.alt').forEach((b) => (b.onclick = () => { pick = Number(b.dataset.i); draw(); }));
-      document.getElementById('ai-no').onclick = () => (aiOut.innerHTML = '<p class="muted">No changes made. Edit details to type it in yourself.</p>');
-      document.getElementById('ai-yes').onclick = () => {
-        item.name = c.name || item.name;
-        if (c.maker) item.maker = c.maker;
-        if (c.year) item.year = c.year;
-        if (c.variant || c.line) item.variant = [c.line, c.variant].filter(Boolean).join(', ');
-        item.aiId = { at: new Date().toISOString(), confidence: c.confidence, clues: c.clues };
-        if (item.status === 'draft') item.status = 'owned';
-        persist('Saved the identification');
-      };
-    };
-    draw();
-  };
-  // ---- AI sold-price research ----
-  const resBtn = document.getElementById('ai-res');
-  const resOut = document.getElementById('res-out');
-  const resetResBtn = () => {
-    resBtn.disabled = false;
-    resBtn.innerHTML = 'Find sold prices with AI <span class="cost">~15¢</span>';
-  };
-  if (resBtn)
-    resBtn.onclick = async () => {
-      resBtn.disabled = true;
-      resBtn.textContent = 'Searching sold listings…';
-      try {
-        const resp = await guardedAiCall('research', item.name, (key) => callClaude(key, buildResearchRequest(item)));
-        if (!resp) return resetResBtn();
-        const found = parseComps(resp);
-        resetResBtn();
-        if (!found) {
-          resOut.innerHTML = `<p class="muted">Couldn't read the AI's answer. Try again later.</p>`;
-          return;
-        }
-        if (!found.comps.length) {
-          resOut.innerHTML = `<p class="muted">${esc(found.summary || 'No sold prices with sources were found.')}</p>`;
-          return;
-        }
-        const checked = (c) => (c.type !== 'asking' && c.match !== 'different');
-        resOut.innerHTML = `${found.summary ? `<p class="muted">${esc(found.summary)}</p>` : ''}
-          <div class="label">TICK THE ONES THAT MATCH YOUR ITEM</div>
-          <div class="stack">${found.comps.map((c, i) => `<label class="comprow"><input type="checkbox" data-i="${i}" ${checked(c) ? 'checked' : ''}>
-            <span class="grow"><b class="mono">${money(c.price)}</b> <span class="chip-sm ${c.type}">${esc(c.type)}</span> <span class="chip-sm m-${c.match}">${esc(c.match)}</span>
-            <small>${esc(c.title)}${c.date ? ' · ' + esc(c.date) : ''}</small></span>
-            <a href="${esc(c.url)}" target="_blank" rel="noopener" class="src">source</a></label>`).join('')}</div>
-          <small class="muted">Asking prices are saved for reference but never count toward the value.</small>
-          <button type="button" class="btn mint" id="res-save">Save ticked prices</button>`;
-        document.getElementById('res-save').onclick = () => {
-          const picked = [...resOut.querySelectorAll('input[data-i]:checked')].map((b) => found.comps[Number(b.dataset.i)]);
-          if (!picked.length) return toast('Tick at least one.');
-          item.comps = item.comps || [];
-          for (const c of picked)
-            item.comps.push({ price: c.price, type: c.type, date: c.date, note: [c.title, c.match !== 'exact' ? `${c.match} match` : ''].filter(Boolean).join(' · '), url: c.url, source: 'ai', added: new Date().toISOString() });
-          persist(`Saved ${picked.length} price${picked.length > 1 ? 's' : ''}`);
-        };
-      } catch (e) {
-        console.error(e);
-        toast(e.message || 'The AI step failed.');
-        resetResBtn();
-      }
-    };
-  aiBtn.onclick = runIdentify;
-  if (params.get('ai') === 'identify') {
+  if (params.get('ai') === 'find') {
     history.replaceState(null, '', `#/item/${item.id}`);
-    runIdentify();
+    findBtn.click();
   }
+
 
   document.getElementById('keep').onclick = () => {
     item.keep = !item.keep;
