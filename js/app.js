@@ -238,16 +238,29 @@ function screenScanOne() {
         <button class="btn primary">Save to the vault</button></form></details>
       <button type="button" class="link" id="back">Back to photos</button>`;
     document.getElementById('back').onclick = stepSnap;
+    const findBtn = document.getElementById('find');
     let draft = null;
-    const saveDraft = async () => {
-      if (draft) return draft;
-      const d = { id: store.newId(), createdAt: new Date().toISOString(), name: 'New find', category: 'toy', legacy: true, status: 'draft', comps: [] };
-      await store.addPhotos(d, shots);
-      draft = await store.save(d);
-      return draft;
+    let draftP = null; // one in-flight save, shared by every caller
+    const saveDraft = () => {
+      draftP ??= (async () => {
+        const d = { id: store.newId(), createdAt: new Date().toISOString(), name: 'New find', category: 'toy', legacy: true, status: 'draft', comps: [] };
+        await store.addPhotos(d, shots);
+        draft = await store.save(d);
+        return draft;
+      })().catch((err) => {
+        draftP = null;
+        throw err;
+      });
+      return draftP;
     };
+    let manualBusy = false;
     document.getElementById('manual').onsubmit = async (e) => {
       e.preventDefault();
+      if (manualBusy) return;
+      manualBusy = true;
+      const btn = e.target.querySelector('button');
+      btn.disabled = true;
+      findBtn.disabled = true;
       const fd = new FormData(e.target);
       try {
         const d = await saveDraft();
@@ -257,18 +270,23 @@ function screenScanOne() {
       } catch (err) {
         console.error(err);
         toast('Could not save. Check your connection and try again.');
+        manualBusy = false;
+        btn.disabled = false;
+        findBtn.disabled = false;
       }
     };
-    const findBtn = document.getElementById('find');
     const status = document.getElementById('status');
     findBtn.onclick = async () => {
+      if (findBtn.disabled) return;
       findBtn.disabled = true;
+      document.querySelector('#manual button').disabled = true;
       status.textContent = 'Saving your photos…';
       try {
         const d = await saveDraft();
         const result = await findOut(d, { onStep: (s) => (status.textContent = s === 'look' ? 'Looking at your photos…' : 'Checking what it sells for…') });
         if (!result) {
           findBtn.disabled = false;
+          document.querySelector('#manual button').disabled = false;
           status.textContent = 'Not looked up. Your photos are saved as a draft in the Vault.';
           return;
         }
@@ -277,6 +295,7 @@ function screenScanOne() {
         console.error(err);
         toast(err.message || 'Something went wrong. Try again.');
         findBtn.disabled = false;
+        document.querySelector('#manual button').disabled = false;
         status.textContent = draft ? 'Your photos are saved as a draft. Tap to try again.' : 'Tap to try again.';
       }
     };

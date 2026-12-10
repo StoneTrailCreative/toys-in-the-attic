@@ -74,12 +74,12 @@ export function mountResultCard(el, item, result, { onSaved, onError, photoUrl }
           : `<div class="label">HMM</div><h3>We couldn't tell what this is</h3><p class="muted">Type the name below and we'll find its price.</p>`}</div></div>
       ${c ? priceBlock() : ''}
       ${primary}
-      ${c ? `<button type="button" class="btn ghost" data-notquite>${state.showAlts ? 'Hide other guesses' : 'Not quite'}</button>` : ''}
+      ${c ? `<button type="button" class="btn ghost" data-notquite ${state.busy ? 'disabled' : ''}>${state.showAlts ? 'Hide other guesses' : 'Not quite'}</button>` : ''}
       ${state.showAlts || !c ? `<div class="alts">
-        ${state.cands.map((x, i) => (i === state.pick ? '' : `<button type="button" class="alt" data-i="${i}">${esc(x.name)}<small>${esc(x.confidence || '')}</small></button>`)).join('')}
+        ${state.cands.map((x, i) => (i === state.pick ? '' : `<button type="button" class="alt" data-i="${i}" ${state.busy ? 'disabled' : ''}>${esc(x.name)}<small>${esc(x.confidence || '')}</small></button>`)).join('')}
         <form class="typename"><input name="n" placeholder="Type the name, e.g. tin wind-up robot" aria-label="Type the toy's name" ${state.busy ? 'disabled' : ''}><button class="btn primary" ${state.busy ? 'disabled' : ''}>Find</button></form>
       </div>` : ''}
-      ${c && !state.found && !state.declinedPrice ? `<button type="button" class="link" data-saveonly>Save without a price</button>` : ''}
+      ${c && !state.busy && !state.found && !state.declinedPrice ? `<button type="button" class="link" data-saveonly>Save without a price</button>` : ''}
       <label class="his-toggle"><input type="checkbox" data-his ${item.legacy !== false ? 'checked' : ''}> From his collection</label>
       <details class="story-box"><summary>Add a story</summary><textarea data-story rows="2" placeholder="Where it came from, a memory…">${esc(item.story || '')}</textarea></details>
     </div>`;
@@ -87,22 +87,26 @@ export function mountResultCard(el, item, result, { onSaved, onError, photoUrl }
   };
 
   const repriceFor = async (cand) => {
+    if (state.busy) return;
     state.busy = 'Checking what it sells for…';
     state.found = null;
     state.declinedPrice = false;
     render();
     try {
       const f = await priceFor(item, cand);
+      if (state.cands[state.pick] !== cand) return; // a newer pick replaced this one
       if (f.declined) state.declinedPrice = true;
       else state.found = f;
     } catch (e) {
       onError(e);
+    } finally {
+      state.busy = '';
+      render();
     }
-    state.busy = '';
-    render();
   };
 
   const save = async (withPrices) => {
+    if (state.busy) return;
     const c = state.cands[state.pick];
     let updated = applyCandidate(item, c);
     updated.legacy = el.querySelector('[data-his]').checked;
