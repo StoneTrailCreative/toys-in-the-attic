@@ -28,6 +28,7 @@ export function applyCandidate(item, cand) {
   if (cand.year) out.year = cand.year;
   if (cand.line || cand.variant) out.variant = [cand.line, cand.variant].filter(Boolean).join(', ');
   out.aiId = { at: new Date().toISOString(), confidence: cand.confidence, clues: cand.clues || '' };
+  delete out.review; // the family confirmed it
   if (out.status === 'draft') out.status = 'owned';
   return out;
 }

@@ -19,15 +19,20 @@ export function buildIdentifyRequest(images, hint) {
 export function parseIdentify(resp) {
   const data = extractJson(responseText(resp));
   if (!data || !Array.isArray(data.candidates)) return null;
-  const candidates = data.candidates.slice(0, 3).map((c) => ({
-    name: String(c.name || '').trim(),
-    maker: String(c.maker || '').trim(),
-    year: String(c.year || '').trim(),
-    line: String(c.line || '').trim(),
-    variant: String(c.variant || '').trim(),
-    confidence: LEVELS.includes(c.confidence) ? c.confidence : 'IDENTIFICATION NEEDED',
-    clues: String(c.clues || '').trim(),
-    reproductionRisk: ['none seen', 'possible', 'likely'].includes(c.reproductionRisk) ? c.reproductionRisk : 'possible',
-  }));
+  const candidates = normalizeCandidates(data.candidates);
   return { candidates };
+}
+
+// Clean up to 3 guesses from any AI answer into the app's shape.
+export function normalizeCandidates(list) {
+  return (Array.isArray(list) ? list : []).slice(0, 3).map((c) => ({
+    name: String(c?.name || '').trim(),
+    maker: String(c?.maker || '').trim(),
+    year: String(c?.year || '').trim(),
+    line: String(c?.line || '').trim(),
+    variant: String(c?.variant || '').trim(),
+    confidence: LEVELS.includes(c?.confidence) ? c.confidence : 'IDENTIFICATION NEEDED',
+    clues: String(c?.clues || '').trim(),
+    reproductionRisk: ['none seen', 'possible', 'likely'].includes(c?.reproductionRisk) ? c.reproductionRisk : 'possible',
+  }));
 }
