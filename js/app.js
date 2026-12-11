@@ -1,4 +1,6 @@
 import { BRAND } from './config.js';
+import { progressBar, driveProgress } from './ui/progress.js';
+import { sortItems, multipleIds, statsFor, shareText, qty } from './vault.js';
 import { icon as phIcon, tile } from './ui/icons.js';
 import * as dbx from './dropbox.js';
 import * as store from './store.js';
@@ -14,7 +16,7 @@ const CONDITIONS = ['Mint', 'Near Mint', 'Excellent', 'Very Good', 'Good', 'Fair
 const RARITY = ['Common', 'Uncommon', 'Rare', 'Grail'];
 
 // ---------- icons ----------
-const ICON_MAP = { home: 'house', vault: 'vault', scan: 'scan', market: 'trend-up', sell: 'tag', back: 'caret-left', toy: 'robot', search: 'magnifying-glass', gear: 'gear' };
+const ICON_MAP = { home: 'house', vault: 'vault', scan: 'scan', market: 'trend-up', stats: 'chart-bar', share: 'share-network', copy: 'copy', sell: 'tag', back: 'caret-left', toy: 'robot', search: 'magnifying-glass', gear: 'gear' };
 const icon = (name, size = 24) => phIcon(ICON_MAP[name] || name, size);
 
 // ---------- toast ----------
@@ -40,7 +42,7 @@ function nav(active) {
   return `<nav class="tabs" aria-label="Main">
     ${tab('home', 'home', 'Home')}${tab('vault', 'vault', 'Vault')}
     <a href="#/scan" class="scan-btn" aria-label="Scan">${icon('scan', 28, 2.2)}</a>
-    ${tab('market', 'market', 'Market')}${tab('sell', 'sell', 'Sell')}
+    ${tab('stats', 'stats', 'Stats')}${tab('sell', 'sell', 'Sell')}
   </nav>`;
 }
 const page = (active, body) => `<main class="screen">${body}</main>${nav(active)}`;
@@ -144,6 +146,14 @@ async function screenHome() {
   hydratePhotos();
 }
 
+const SORTS = [
+  ['value-desc', 'Value: high to low'],
+  ['value-asc', 'Value: low to high'],
+  ['oldest', 'Oldest first'],
+  ['newest', 'Newest first'],
+  ['recent', 'Recently added'],
+  ['name', 'Name A to Z'],
+];
 const FILTERS = [
   ['all', 'All'],
   ['toy', 'Toys'],
@@ -152,6 +162,7 @@ const FILTERS = [
   ['needprice', 'Needs price'],
   ['keep', 'Keep'],
   ['draft', 'Drafts'],
+  ['multi', 'Multiples'],
   ['sold', 'Sold'],
 ];
 function applyFilter(items, f, q) {
@@ -164,6 +175,10 @@ function applyFilter(items, f, q) {
     if (f === 'needprice') out = out.filter((i) => !store.valuation(i).count);
     if (f === 'keep') out = out.filter((i) => i.keep);
     if (f === 'draft') out = out.filter((i) => i.status === 'draft');
+    if (f === 'multi') {
+      const ids = multipleIds(items);
+      out = out.filter((i) => ids.has(i.id));
+    }
   }
   if (q) {
     const s = q.toLowerCase();
@@ -176,17 +191,21 @@ async function screenVault(params) {
   const items = await store.loadAll();
   const f = params.get('f') || 'all';
   const q = params.get('q') || '';
-  const list = applyFilter(items, f, q);
+  const sk = SORTS.some(([k]) => k === params.get('s')) ? params.get('s') : 'value-desc';
+  const list = sortItems(applyFilter(items, f, q), sk);
+  const href = (ff, ss = sk) => `#/vault?f=${ff}&s=${ss}${q ? '&q=' + encodeURIComponent(q) : ''}`;
   $app.innerHTML = page(
     'vault',
     `<header class="top"><h1 class="display">The Vault</h1><span class="mono muted">${items.filter((i) => i.status !== 'sold').length} items</span></header>
     <label class="search">${icon('search', 18)}<span class="sr">Search the vault</span><input id="q" value="${esc(q)}" placeholder="Search name, year, box…"></label>
-    <div class="chips" role="group" aria-label="Filter">${FILTERS.map(([k, l]) => `<a class="chip ${f === k ? 'on' : ''} ${k === 'legacy' ? 'legacy' : ''}" href="#/vault?f=${k}">${l}</a>`).join('')}</div>
+    <div class="chips" role="group" aria-label="Filter">${FILTERS.map(([k, l]) => `<a class="chip ${f === k ? 'on' : ''} ${k === 'legacy' ? 'legacy' : ''}" href="${href(k)}">${l}</a>`).join('')}</div>
+    <label class="sortbar"><span>Sort</span><select id="sort" aria-label="Sort the vault">${SORTS.map(([k, l]) => `<option value="${k}" ${k === sk ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     ${list.length ? `<div class="grid">${list
       .map((i) => {
         const v = store.valuation(i);
         return `<a class="toycard r-${(i.rarity || 'common').toLowerCase()}" href="#/item/${i.id}">${photoBox(i)}
           ${i.legacy ? '<span class="his" aria-label="From his collection">HIS</span>' : ''}
+          ${qty(i) > 1 ? `<span class="qty" aria-label="${qty(i)} of these">×${qty(i)}</span>` : ''}
           <b>${esc(i.name || 'Untitled')}</b>
           <span class="row"><small>${esc(i.year || '')}</small>${i.rarity ? `<span class="rar ${i.rarity.toLowerCase()}">${esc(i.rarity.toUpperCase())}</span>` : ''}</span>
           <span class="mono ${v.count ? '' : 'needs'}">${i.status === 'sold' ? 'Sold ' + money(i.sale?.price) : range(v)}</span></a>`;
@@ -194,7 +213,8 @@ async function screenVault(params) {
       .join('')}</div>` : `<div class="card empty"><p>${items.length ? 'Nothing matches this filter.' : 'The vault is empty. Tap the yellow Scan button to add your first toy.'}</p></div>`}`,
   );
   const qEl = document.getElementById('q');
-  qEl.addEventListener('change', () => (location.hash = `#/vault?f=${f}&q=${encodeURIComponent(qEl.value)}`));
+  qEl.addEventListener('change', () => (location.hash = `#/vault?f=${f}&s=${sk}&q=${encodeURIComponent(qEl.value)}`));
+  document.getElementById('sort').onchange = (e) => (location.hash = href(f, e.target.value));
   hydratePhotos();
 }
 
@@ -231,7 +251,7 @@ function screenScanOne() {
     flow.innerHTML = `${steps(2)}
       <div class="previews">${shots.map((f) => `<img src="${URL.createObjectURL(f)}" alt="Your photo">`).join('')}</div>
       <button type="button" class="btn ai big" id="find">Find out what it is <span class="cost">~18¢</span></button>
-      <p class="muted center-text" id="status">The AI looks at your photos, then checks what it sells for.</p>
+      ${progressBar()}<p class="muted center-text" id="status">The AI looks at your photos, then checks what it sells for.</p>
       <details class="card"><summary>I know what it is (free)</summary>
         <form id="manual" class="form"><label>Name<input name="name" required placeholder="e.g. Tin wind-up robot"></label>
         <label class="check"><input type="checkbox" name="legacy" checked> From his collection</label>
@@ -280,10 +300,14 @@ function screenScanOne() {
       if (findBtn.disabled) return;
       findBtn.disabled = true;
       document.querySelector('#manual button').disabled = true;
-      status.textContent = 'Saving your photos…';
+      const pb = driveProgress(flow);
+      status.textContent = '';
+      pb.stage('save');
       try {
         const d = await saveDraft();
-        const result = await findOut(d, { onStep: (s) => (status.textContent = s === 'look' ? 'Looking at your photos…' : 'Checking what it sells for…') });
+        const result = await findOut(d, { onStep: (s) => pb.stage(s) });
+        if (result) pb.done('Got it!');
+        else pb.hide();
         if (!result) {
           findBtn.disabled = false;
           document.querySelector('#manual button').disabled = false;
@@ -293,6 +317,7 @@ function screenScanOne() {
         stepSave(d, result);
       } catch (err) {
         console.error(err);
+        pb.hide();
         toast(err.message || 'Something went wrong. Try again.');
         findBtn.disabled = false;
         document.querySelector('#manual button').disabled = false;
@@ -467,7 +492,7 @@ async function screenItem(id, params = new URLSearchParams()) {
       <a class="icon-btn float" href="#/vault" aria-label="Back to vault">${icon('back', 20, 2.2)}</a></div>
     <div class="pad">
       <div class="badges">${item.rarity ? `<span class="rar ${item.rarity.toLowerCase()}">${esc(item.rarity.toUpperCase())}</span>` : ''}${item.legacy ? '<span class="tag legacy">FROM HIS COLLECTION</span>' : ''}${item.status === 'draft' ? '<span class="tag">DRAFT</span>' : ''}</div>
-      <h1>${esc(item.name || 'Untitled')}</h1>
+      <h1>${esc(item.name || 'Untitled')}${qty(item) > 1 ? ` <span class="qty inline">×${qty(item)}</span>` : ''}</h1>
       <p class="muted">${[item.year, item.maker, item.variant, item.condition && item.condition + ' (your call)', item.box].filter(Boolean).map(esc).join(' · ')}</p>
       ${item.story ? `<p class="story">“${esc(item.story)}”</p>` : ''}
 
@@ -493,9 +518,16 @@ async function screenItem(id, params = new URLSearchParams()) {
 
       <section class="card ai-card"><div class="label">AI</div>
         <button type="button" class="btn ai" id="ai-find">Find out what it is <span class="cost">~18¢</span></button>
-        <small class="muted" id="ai-status"></small>
+        <div id="ai-status">${progressBar()}</div>
         <div id="ai-out"></div>
 </section>
+
+      <section class="card share-box form" id="sharebox" hidden><div class="label">SHARE THIS TOY</div>
+        <label>Asking price ($, leave blank for none)<input id="asking" type="number" min="0" step="1" inputmode="decimal" value="${v.count ? v.premium : ''}"></label>
+        <button type="button" class="btn primary big" id="doshare">${icon('share', 20)} Share</button>
+        <button type="button" class="link" id="copytext">Copy the text instead</button>
+        <small class="muted">Sends the first photo and a short write-up by text, email or any app on your phone. Your price notes stay private.</small>
+      </section>
 
       <section class="advice"><span class="act ${actionColor[a.action]}">${a.action}</span><p>${esc(a.why)}</p></section>
 
@@ -507,6 +539,7 @@ async function screenItem(id, params = new URLSearchParams()) {
           <label>Rarity<select name="rarity"><option value="">—</option>${RARITY.map((r) => `<option ${item.rarity === r ? 'selected' : ''}>${r}</option>`).join('')}</select></label></div>
           <div class="two"><label>Category<select name="category">${['toy', 'comic', 'other'].map((c) => `<option value="${c}" ${item.category === c ? 'selected' : ''}>${c[0].toUpperCase() + c.slice(1)}</option>`).join('')}</select></label>
           <label>Attic box<input name="box" value="${esc(item.box)}"></label></div>
+          <label>How many do we have?<input name="qty" type="number" min="1" step="1" inputmode="numeric" value="${qty(item)}"></label>
           <label>What it cost ($, 0 if inherited)<input name="cost" type="number" step="0.01" min="0" value="${esc(item.cost ?? '')}"></label>
           <label class="check"><input type="checkbox" name="legacy" ${item.legacy ? 'checked' : ''}> From his collection</label>
           <label>Story or notes<textarea name="story" rows="3">${esc(item.story)}</textarea></label>
@@ -529,7 +562,7 @@ async function screenItem(id, params = new URLSearchParams()) {
     </div>
     <div class="actionbar">
       <button class="btn keep ${item.keep ? 'on' : ''}" id="keep" aria-pressed="${!!item.keep}">${item.keep ? 'Keeping' : 'Keep'}</button>
-      <button class="btn ghost" id="listing">Write listing</button>
+      <button class="btn ghost" id="listing">${icon('share', 18)} Share</button>
       <button class="btn primary" id="soldjump">${item.status === 'sold' ? 'Sold' : 'Mark sold'}</button>
     </div>
   </main>`;
@@ -564,6 +597,7 @@ async function screenItem(id, params = new URLSearchParams()) {
     const fd = new FormData(e.target);
     for (const k of ['name', 'year', 'maker', 'condition', 'rarity', 'category', 'box', 'story']) item[k] = (fd.get(k) || '').trim();
     item.cost = num(fd.get('cost'));
+    item.qty = qty({ qty: fd.get('qty') });
     item.legacy = fd.get('legacy') === 'on';
     if (item.status === 'draft' && item.name && !/^Draft \d+ of \d+$/.test(item.name)) item.status = 'owned';
     const more = [...document.getElementById('morephotos').files];
@@ -595,9 +629,10 @@ async function screenItem(id, params = new URLSearchParams()) {
   findBtn.onclick = async () => {
     if (!item.photos?.length) return toast('Add a photo first (Edit details › Add more photos).');
     findBtn.disabled = true;
+    const pb = driveProgress(aiStatus);
     try {
-      const result = await findOut(item, { onStep: (st) => (aiStatus.textContent = st === 'look' ? 'Looking at your photos…' : 'Checking what it sells for…') });
-      aiStatus.textContent = '';
+      const result = await findOut(item, { onStep: (st) => pb.stage(st) });
+      pb.hide();
       findBtn.disabled = false;
       if (!result) return;
       findBtn.hidden = true;
@@ -610,7 +645,7 @@ async function screenItem(id, params = new URLSearchParams()) {
     } catch (e) {
       console.error(e);
       toast(e.message || 'Something went wrong. Try again.');
-      aiStatus.textContent = '';
+      pb.hide();
       findBtn.disabled = false;
     }
   };
@@ -624,13 +659,36 @@ async function screenItem(id, params = new URLSearchParams()) {
     item.keep = !item.keep;
     persist(item.keep ? 'Marked Keep' : 'Keep removed');
   };
+  let shareFile = null;
   document.getElementById('listing').onclick = async () => {
-    const text = listingText(item, v);
+    const box = document.getElementById('sharebox');
+    box.hidden = false;
+    box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (!shareFile && item.photos?.[0]) {
+      try {
+        const blob = await (await dbx.download(item.photos[0])).blob();
+        shareFile = new File([blob], `${(item.name || 'toy').replace(/[^\w-]+/g, '-').slice(0, 40)}.jpg`, { type: 'image/jpeg' });
+      } catch { /* share text only */ }
+    }
+  };
+  const copyText = async (text) => {
     try {
       await navigator.clipboard.writeText(text);
-      toast('Listing copied. Paste it into eBay or Marketplace.');
+      toast('Copied. Paste it into a text, email or listing.');
     } catch {
       prompt('Copy this listing:', text);
+    }
+  };
+  const askingText = () => shareText(item, document.getElementById('asking').value);
+  document.getElementById('copytext').onclick = () => copyText(askingText());
+  document.getElementById('doshare').onclick = async () => {
+    const text = askingText();
+    if (!navigator.share) return copyText(text);
+    try {
+      if (shareFile && navigator.canShare?.({ files: [shareFile] })) await navigator.share({ title: item.name, text, files: [shareFile] });
+      else await navigator.share({ title: item.name, text });
+    } catch (e) {
+      if (e.name !== 'AbortError') copyText(text);
     }
   };
   document.getElementById('del').onclick = async () => {
@@ -644,20 +702,6 @@ async function screenItem(id, params = new URLSearchParams()) {
       toast('Could not delete.');
     }
   };
-}
-
-function listingText(item, v) {
-  return [
-    `${item.year ? item.year + ' ' : ''}${item.name}${item.maker ? ' by ' + item.maker : ''}`,
-    '',
-    item.condition ? `Condition: ${item.condition}. Please see all photos for exact condition.` : 'Please see all photos for exact condition.',
-    item.notes ? item.notes : '',
-    'From a family collection. Smoke-free storage. Ships carefully packed.',
-    v.count ? `\n(Your pricing guide: list around ${money(v.premium)}, likely to sell near ${money(v.likely)}.)` : '',
-  ]
-    .filter((l) => l !== null)
-    .join('\n')
-    .trim();
 }
 
 async function screenSell() {
@@ -678,11 +722,29 @@ async function screenSell() {
   );
 }
 
-function screenMarket() {
+async function screenStats() {
+  const [items, ledger] = await Promise.all([store.loadAll(), loadLedger().catch(() => null)]);
+  const st = statsFor(items);
+  const tileBox = (href, label, value, sub = '', cls = '') =>
+    `<a class="stat ${cls}" href="${href}"><small>${label}</small><b class="mono">${value}</b>${sub ? `<span class="muted">${sub}</span>` : ''}</a>`;
+  const maxDec = Math.max(1, ...st.decades.map((d) => d.value));
+  const limit = ledger ? ledger.cap + ledger.extra : 0;
   $app.innerHTML = page(
-    'market',
-    `<header class="top"><h1 class="display">Market</h1></header>
-    <div class="card"><h2>Coming after the beta</h2><p>Category trends and price alerts need a few months of the prices you log. Until then, every item's page has a <b>Check eBay sold</b> button.</p></div>`,
+    'stats',
+    `<header class="top"><h1 class="display">Stats</h1></header>
+    <div class="stat-grid">
+      ${tileBox('#/vault?f=all&s=value-desc', 'Vault value', money(st.value), 'from sold prices', 'wide mint')}
+      ${tileBox('#/vault?f=all&s=recent', 'Toys owned', st.owned, st.pieces !== st.owned ? `${st.pieces} pieces counting multiples` : '')}
+      ${tileBox('#/vault?f=legacy', 'His collection', st.legacy, '', 'pink')}
+      ${tileBox('#/vault?f=needprice', 'Need a price', st.needPrice, '', 'amber')}
+      ${tileBox('#/vault?f=draft', 'Drafts', st.drafts, 'waiting for a name', 'sky')}
+      ${tileBox('#/vault?f=multi', 'Multiples', st.multiples, 'toys we have more than one of')}
+      ${tileBox('#/sell', 'Sold', st.sold, `${money(st.received)} received`)}
+      ${tileBox('#/sell', 'Profit', money(st.realized), 'after fees and cost', 'mint')}
+      ${ledger ? tileBox('#/settings', 'AI this month', `$${ledger.spent.toFixed(2)}`, `of $${Math.round(limit)}`, 'violet') : ''}
+    </div>
+    <section><div class="label">MOST VALUABLE</div><div class="stack">${st.top3.map((i, n) => `<a class="move" href="#/item/${i.id}"><span class="rank mono">${n + 1}</span><span class="grow"><b>${esc(i.name || 'Untitled')}</b><small>${esc(i.year || '')}${qty(i) > 1 ? ` · ×${qty(i)}` : ''}</small></span><b class="mono">${money(store.valuation(i).likely * qty(i))}</b></a>`).join('') || '<small class="muted">Toys show up here once they have sold prices.</small>'}</div></section>
+    <section><div class="label">VALUE BY DECADE</div><div class="decades">${st.decades.map((d) => `<a class="dec" href="#/vault?f=all&s=oldest"><span class="mono">${d.decade}s</span><span class="bar"><i style="width:${Math.max(4, Math.round((d.value / maxDec) * 100))}%"></i></span><b class="mono">${money(d.value)}</b></a>`).join('') || '<small class="muted">Add years and prices to see this.</small>'}</div></section>`,
   );
 }
 
@@ -830,7 +892,7 @@ async function route() {
     else if (parts[0] === 'scan') screenScan(params);
     else if (parts[0] === 'item') await screenItem(parts[1], params);
     else if (parts[0] === 'sell') await screenSell();
-    else if (parts[0] === 'market') screenMarket();
+    else if (parts[0] === 'stats' || parts[0] === 'market') screenStats();
     else if (parts[0] === 'settings') await screenSettings();
     else await screenHome();
   } catch (err) {

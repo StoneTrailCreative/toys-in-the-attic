@@ -1,7 +1,7 @@
 // Brand and service settings. Change the app's name, tagline or Dropbox app key here only.
 export const BRAND = {
-  name: 'TOYS IN THE ATTIC',
-  shortName: 'Attic',
+  name: "Grandpa's Toy Shop",
+  shortName: 'Toy Shop',
   tagline: 'A treasure hunt through the past',
 };
 

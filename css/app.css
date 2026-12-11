@@ -1,4 +1,4 @@
-/* Toys in the Attic: "Modern look v3" (ThroughPoint style with fun accents). */
+/* Grandpa's Toy Shop: "Modern look v3" (ThroughPoint style with fun accents). */
 :root{
   --bg:#0B0E1A;--card:#131A2E;--card2:#1B2238;--line:rgba(255,255,255,.10);--line2:rgba(255,255,255,.16);
   --ink:#FFFFFF;--soft:#C9CEE0;--muted:#8C93B0;--dark:#0B0E1A;
@@ -188,3 +188,31 @@ details.card summary{font-weight:700;cursor:pointer;min-height:28px;list-style:n
 .story-box summary{font-weight:600;color:var(--soft);min-height:32px;cursor:pointer}
 .story-box textarea{width:100%;margin-top:8px;background:rgba(255,255,255,.04);border:1.5px solid var(--line2);border-radius:12px;padding:12px;color:#fff;font-size:16px}
 .done-card{align-items:stretch;text-align:center}
+
+/* ---- Quick wins: sort, multiples, share, stats, progress ---- */
+.sortbar{display:flex;align-items:center;gap:10px;align-self:flex-start;color:var(--muted);font-size:13px;font-weight:600}
+.sortbar select{background:var(--card);border:1.5px solid var(--line2);border-radius:999px;padding:8px 14px;min-height:40px;color:var(--ink)}
+.qty{position:absolute;top:12px;left:12px;background:rgba(76,201,240,.22);border:1.5px solid rgba(76,201,240,.75);color:#fff;font:700 12px var(--head);border-radius:999px;padding:2px 8px}
+.qty.inline{position:static;vertical-align:middle;font-size:14px;margin-left:6px}
+.share-box{display:flex;flex-direction:column;gap:10px}
+.share-box .btn svg,#listing svg{vertical-align:-4px;margin-right:4px}
+.stat-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.stat{background:var(--card);border:1.5px solid var(--line);border-radius:20px;padding:14px;display:flex;flex-direction:column;gap:4px;min-height:96px;box-shadow:var(--shadow)}
+.stat small{color:var(--muted);font-size:12px;font-weight:600;letter-spacing:1px;text-transform:uppercase}
+.stat b{font:700 26px var(--head)}
+.stat span{font-size:12px}
+.stat.wide{grid-column:1/-1}.stat.wide b{font-size:36px}
+.stat.mint{border-color:rgba(61,220,151,.55)}.stat.mint b{color:var(--mint)}
+.stat.pink{border-color:rgba(255,95,162,.55)}.stat.amber{border-color:rgba(255,179,71,.55)}
+.stat.sky{border-color:rgba(76,201,240,.55)}.stat.violet{border-color:rgba(139,124,255,.6)}
+.rank{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:rgba(139,124,255,.22);border:1.5px solid rgba(139,124,255,.7);font-weight:700}
+.decades{display:flex;flex-direction:column;gap:8px}
+.dec{display:grid;grid-template-columns:56px 1fr auto;align-items:center;gap:10px;font-size:14px}
+.dec .bar{height:12px;border-radius:999px;background:var(--card2);overflow:hidden}
+.dec .bar i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,var(--violet),var(--sky))}
+.progress{display:flex;flex-direction:column;gap:6px;width:100%}
+.progress-track{height:12px;border-radius:999px;background:var(--card2);border:1.5px solid var(--line);overflow:hidden}
+.progress-track i{display:block;height:100%;width:0;border-radius:999px;background:linear-gradient(90deg,var(--violet),var(--sky),var(--mint));background-size:200% 100%;animation:shimmer 1.6s linear infinite}
+.progress-label{color:var(--soft);font-size:13px;text-align:center}
+@keyframes shimmer{to{background-position:-200% 0}}
+@media (prefers-reduced-motion:reduce){.progress-track i{animation:none}}

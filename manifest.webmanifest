@@ -1,6 +1,6 @@
 {
-  "name": "Toys in the Attic",
-  "short_name": "Attic",
+  "name": "Grandpa's Toy Shop",
+  "short_name": "Toy Shop",
   "description": "Family collectibles vault",
   "start_url": "./",
   "scope": "./",

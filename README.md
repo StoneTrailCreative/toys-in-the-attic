@@ -1,4 +1,6 @@
-# Toys in the Attic (beta)
+# Grandpa's Toy Shop (beta)
+
+_Formerly Toys in the Attic. The web address and the Dropbox app folder keep the old name._
 
 A private family app for cataloging, pricing and deciding what to do with an inherited collection of vintage toys and a few comics.
 

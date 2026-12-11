@@ -1,5 +1,6 @@
 // The family's three-step flow: photos are in, then "Find out what it is"
 // (AI identify, then AI prices when it's sure enough), then one result card to save.
+import { progressBar, driveProgress } from './progress.js';
 import { guardedAiCall } from './sheets.js';
 import { callClaude } from '../ai/claude.js';
 import { buildIdentifyRequest, parseIdentify } from '../ai/identify.js';
@@ -48,7 +49,7 @@ export function mountResultCard(el, item, result, { onSaved, onError, photoUrl }
   const state = { ...result, showAlts: !result.cands.length || !shouldAutoPrice(result.cands[0]), busy: '' };
 
   const priceBlock = () => {
-    if (state.busy) return `<p class="muted">${esc(state.busy)}</p>`;
+    if (state.busy) return progressBar(esc(state.busy));
     if (state.found) {
       const r = previewRange(state.found.comps.filter((c) => c.match !== 'different'));
       return r.count
@@ -92,6 +93,7 @@ export function mountResultCard(el, item, result, { onSaved, onError, photoUrl }
     state.found = null;
     state.declinedPrice = false;
     render();
+    driveProgress(el).stage('price');
     try {
       const f = await priceFor(item, cand);
       if (state.cands[state.pick] !== cand) return; // a newer pick replaced this one
@@ -115,6 +117,7 @@ export function mountResultCard(el, item, result, { onSaved, onError, photoUrl }
     if (withPrices && state.found) updated.comps = [...(item.comps || []), ...keepComps(state.found.comps)];
     state.busy = 'Saving…';
     render();
+    driveProgress(el).stage('saving');
     try {
       updated = await store.save(updated);
       onSaved(updated);

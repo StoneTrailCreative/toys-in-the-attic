@@ -36,6 +36,10 @@ relative without retyping, and see the whole collection's numbers at a glance.
 5. **Rename** to **Grandpa's Toy Shop** (short name "Toy Shop") in the app, title, manifest, README and shared
    listings. The web address and the Dropbox folder keep their old names so sign-in and data keep working.
 
+6. **Progress bar** (added by the user mid-build): wherever the AI works (scan step 2, a toy's page, the result
+   card's price lookup and save), a bar fills in stages: Saving your photos, Looking at your photos, Checking what it
+   sells for, then jumps to full. Hidden until work starts. Release 2's batch run will show N of M on the same bar.
+
 Approved by the user 2026-12-10 ("Plan looks good"), with 4 and 5 added in the same exchange.
 
 ## Non-goals
