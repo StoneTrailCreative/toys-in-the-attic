@@ -40,7 +40,7 @@ export function sortItems(items, key = 'value-desc') {
 const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
 
 export function multipleIds(items) {
-  const owned = items.filter((i) => i.status !== 'sold');
+  const owned = items.filter((i) => i.status !== 'sold' && i.status !== 'draft'); // drafts share placeholder names
   const byName = new Map();
   for (const i of owned) {
     const k = norm(i.name);

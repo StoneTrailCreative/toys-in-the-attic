@@ -80,3 +80,9 @@ test('shareText has asking price, no private pricing notes', () => {
   assert.doesNotMatch(t, /pricing guide|likely/i);
   assert.doesNotMatch(shareText({ name: 'X' }, null), /Asking/);
 });
+
+test('drafts never count as multiples', () => {
+  const items = [mk('a', { name: 'New find', status: 'draft' }), mk('b', { name: 'New find', status: 'draft' }), mk('c', { name: 'Draft 1 of 3', status: 'draft', qty: 2 })];
+  assert.equal(multipleIds(items).size, 0);
+  assert.equal(statsFor(items).multiples, 0);
+});

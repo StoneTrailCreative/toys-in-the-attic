@@ -208,7 +208,7 @@ async function screenVault(params) {
           ${qty(i) > 1 ? `<span class="qty" aria-label="${qty(i)} of these">×${qty(i)}</span>` : ''}
           <b>${esc(i.name || 'Untitled')}</b>
           <span class="row"><small>${esc(i.year || '')}</small>${i.rarity ? `<span class="rar ${i.rarity.toLowerCase()}">${esc(i.rarity.toUpperCase())}</span>` : ''}</span>
-          <span class="mono ${v.count ? '' : 'needs'}">${i.status === 'sold' ? 'Sold ' + money(i.sale?.price) : range(v)}</span></a>`;
+          <span class="mono ${v.count ? '' : 'needs'}">${i.status === 'sold' ? 'Sold ' + money(i.sale?.price) : range(v)}${i.status !== 'sold' && v.count && qty(i) > 1 ? ' each' : ''}</span></a>`;
       })
       .join('')}</div>` : `<div class="card empty"><p>${items.length ? 'Nothing matches this filter.' : 'The vault is empty. Tap the yellow Scan button to add your first toy.'}</p></div>`}`,
   );
@@ -660,16 +660,24 @@ async function screenItem(id, params = new URLSearchParams()) {
     persist(item.keep ? 'Marked Keep' : 'Keep removed');
   };
   let shareFile = null;
-  document.getElementById('listing').onclick = async () => {
+  let photoP = null; // one download, started when the sheet opens
+  document.getElementById('listing').onclick = () => {
     const box = document.getElementById('sharebox');
     box.hidden = false;
     box.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    if (!shareFile && item.photos?.[0]) {
+    if (photoP || !item.photos?.[0]) return;
+    const btn = document.getElementById('doshare');
+    const label = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = 'Getting the photo…';
+    photoP = (async () => {
       try {
         const blob = await (await dbx.download(item.photos[0])).blob();
         shareFile = new File([blob], `${(item.name || 'toy').replace(/[^\w-]+/g, '-').slice(0, 40)}.jpg`, { type: 'image/jpeg' });
       } catch { /* share text only */ }
-    }
+      btn.disabled = false;
+      btn.innerHTML = label;
+    })();
   };
   const copyText = async (text) => {
     try {
@@ -892,7 +900,7 @@ async function route() {
     else if (parts[0] === 'scan') screenScan(params);
     else if (parts[0] === 'item') await screenItem(parts[1], params);
     else if (parts[0] === 'sell') await screenSell();
-    else if (parts[0] === 'stats' || parts[0] === 'market') screenStats();
+    else if (parts[0] === 'stats' || parts[0] === 'market') await screenStats();
     else if (parts[0] === 'settings') await screenSettings();
     else await screenHome();
   } catch (err) {
