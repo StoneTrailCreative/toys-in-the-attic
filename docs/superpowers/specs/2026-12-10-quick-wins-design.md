@@ -30,6 +30,14 @@ relative without retyping, and see the whole collection's numbers at a glance.
    Each tile links to the matching Vault filter/sort where one exists.
    (The "Estimates" tile arrives with release 3, where estimates are created.)
 
+4. **Multiples.** Each toy gets a "How many" field (default 1); Vault value counts the likely price that many
+   times. A **Multiples** Vault filter and a Stats tile show toys with How many over 1, plus separate owned
+   entries sharing the same name (case and spacing ignored), e.g. the same toy scanned twice.
+5. **Rename** to **Grandpa's Toy Shop** (short name "Toy Shop") in the app, title, manifest, README and shared
+   listings. The web address and the Dropbox folder keep their old names so sign-in and data keep working.
+
+Approved by the user 2026-12-10 ("Plan looks good"), with 4 and 5 added in the same exchange.
+
 ## Non-goals
 Posting to eBay/Marketplace directly; price charts over time (release 3); any AI calls.
 

@@ -112,7 +112,7 @@ export function valuation(item) {
 export function totals(items) {
   const owned = items.filter((i) => i.status !== 'sold');
   const sold = items.filter((i) => i.status === 'sold');
-  const value = owned.reduce((s, i) => s + (valuation(i).likely || 0), 0);
+  const value = owned.reduce((s, i) => s + (valuation(i).likely || 0) * Math.max(1, Math.floor(Number(i.qty)) || 1), 0);
   const realized = sold.reduce((s, i) => s + ((i.sale?.net ?? 0) - (Number(i.cost) || 0)), 0);
   const needPrice = owned.filter((i) => !valuation(i).count).length;
   return { owned: owned.length, sold: sold.length, value, realized, needPrice };
