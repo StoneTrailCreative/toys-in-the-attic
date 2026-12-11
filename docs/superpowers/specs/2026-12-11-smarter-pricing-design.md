@@ -24,6 +24,13 @@ places, to see a best guess that never inflates the Vault value, and to learn th
 5. **Check prices again.** Owned toys get "Check prices again ~15¢": a fresh lookup that adds only new prices
    (same link not added twice), refreshes the estimate and About, and adds a price-history point.
 
+6. **Check many at once** (added by the user before approval). Vault gets a **Select** button: checkboxes on cards,
+   **Select all** (everything in the current filter and search), and a bottom bar "Check prices again · N toys · about $X".
+   It opens the same run screen as Identify all (estimate first, Start, progress "Toy 3 of 24", Stop, one run at a time,
+   re-attaches if you leave). Only owned, identified toys can be selected (not drafts, not sold).
+
+Approved 2026-12-11 with item 6 added.
+
 ## Non-goals
 Logging in to WorthPoint or any paid site for the user; charts; automatic scheduled re-checks.
 
