@@ -28,12 +28,27 @@ const isKeyProblem = (e) => e?.code === 'nokey' || e?.status === 401 || e?.statu
 
 // deps: identify(toy)→{cands}|{declined}, priceFor(toy,cand)→{comps}|{declined}, save(toy)→toy,
 // onProgress({index,total,stage,toy}), shouldStop()→bool. Returns {saved, review, stopped}.
-export async function runBatch(queue, { identify, priceFor, save, onProgress = () => {}, shouldStop = () => false }) {
-  const out = { saved: 0, review: 0, stopped: null };
+export async function runBatch(queue, { identify, priceFor, save, fresh, onProgress = () => {}, shouldStop = () => false }) {
+  const out = { saved: 0, review: 0, skipped: 0, stopped: null };
   for (let n = 0; n < queue.length; n++) {
     if (shouldStop()) return { ...out, stopped: 'stopped' };
     const toy = queue[n];
     const progress = (stage) => onProgress({ index: n + 1, total: queue.length, stage, toy });
+    // Save onto the toy as it is NOW (someone may have named or edited it meanwhile); skip if it's no longer a draft.
+    const commit = async (make) => {
+      const cur = fresh ? await fresh(toy.id) : toy;
+      if (!cur || cur.status !== 'draft') {
+        out.skipped++;
+        return false;
+      }
+      await save(make(cur));
+      return true;
+    };
+    const identified = (cur, cand) => {
+      const done = applyCandidate(cur, cand);
+      delete done.tableCands;
+      return done;
+    };
     let cands = toy.tableCands;
     try {
       if (!cands) {
@@ -43,33 +58,26 @@ export async function runBatch(queue, { identify, priceFor, save, onProgress = (
         cands = id.cands;
       }
       if (!cands.length) {
-        await save(markReview(toy, 'unreadable', []));
-        out.review++;
+        if (await commit((c) => markReview(c, 'unreadable', []))) out.review++;
         continue;
       }
       if (!shouldAutoPrice(cands[0])) {
-        await save(markReview(toy, 'unsure', cands));
-        out.review++;
+        if (await commit((c) => markReview(c, 'unsure', cands))) out.review++;
         continue;
       }
       progress('price');
       const found = await priceFor(toy, cands[0]);
-      const done = applyCandidate(toy, cands[0]);
-      delete done.tableCands;
       if (found.declined) {
-        await save(done);
-        out.saved++;
+        if (await commit((c) => identified(c, cands[0]))) out.saved++;
         return { ...out, stopped: 'budget' };
       }
       progress('save');
-      await save(applyFindings(done, found));
-      out.saved++;
+      if (await commit((c) => applyFindings(identified(c, cands[0]), found))) out.saved++;
     } catch (e) {
       if (isKeyProblem(e)) return { ...out, stopped: 'nokey' };
       if (isOffline(e)) return { ...out, stopped: 'offline' };
       try {
-        await save(markReview(toy, 'error', cands || [])); // keep any guesses already paid for
-        out.review++;
+        if (await commit((c) => markReview(c, 'error', cands || []))) out.review++; // keep any guesses already paid for
       } catch {
         return { ...out, stopped: 'offline' };
       }
@@ -86,8 +94,8 @@ export const recheckEligible = (items) => items.filter((i) => i.status === 'owne
 export const candOf = (i) => ({ name: i.name, maker: i.maker || '', year: i.year || '', line: '', variant: i.variant || '', confidence: 'HIGH' });
 
 // deps: priceFor(toy,cand)→{comps,estimate,about}|{declined}, save(toy), onProgress({index,total,stage,toy}), shouldStop().
-export async function runRecheck(list, { priceFor, save, onProgress = () => {}, shouldStop = () => false }) {
-  const out = { saved: 0, review: 0, failed: 0, stopped: null };
+export async function runRecheck(list, { priceFor, save, fresh, onProgress = () => {}, shouldStop = () => false }) {
+  const out = { saved: 0, review: 0, failed: 0, skipped: 0, stopped: null };
   for (let n = 0; n < list.length; n++) {
     if (shouldStop()) return { ...out, stopped: 'stopped' };
     const toy = list[n];
@@ -96,7 +104,13 @@ export async function runRecheck(list, { priceFor, save, onProgress = () => {}, 
       const found = await priceFor(toy, candOf(toy));
       if (found.declined) return { ...out, stopped: 'budget' };
       onProgress({ index: n + 1, total: list.length, stage: 'save', toy });
-      await save(applyFindings(toy, found));
+      // Re-read the toy so a sale or edit made during a long run is never overwritten.
+      const cur = fresh ? await fresh(toy.id) : toy;
+      if (!cur || !recheckEligible([cur]).length) {
+        out.skipped++;
+        continue;
+      }
+      await save(applyFindings(cur, found));
       out.saved++;
     } catch (e) {
       if (isKeyProblem(e)) return { ...out, stopped: 'nokey' };

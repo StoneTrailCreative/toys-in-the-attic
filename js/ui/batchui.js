@@ -253,6 +253,7 @@ function screenTable({ app, page, toast }) {
 let active = null; // { kind, title, stop, pct, text, sub, total, out, left, finished }
 let pendingRecheck = []; // toy ids chosen in the Vault
 export const setRecheckList = (ids) => (pendingRecheck = [...ids]);
+export const isRunning = () => !!(active && !active.finished);
 
 const WHY = {
   budget: 'Stopped at your AI budget.',
@@ -265,13 +266,13 @@ function summary(a) {
   const out = a.out;
   if (a.kind === 'recheck') {
     return `<div class="done-card">
-      <h3>${out.saved} updated${out.failed ? ` · ${out.failed} couldn't be checked` : ''}</h3>
+      <h3>${out.saved} updated${out.failed ? ` · ${out.failed} couldn't be checked` : ''}${out.skipped ? ` · ${out.skipped} skipped (changed meanwhile)` : ''}</h3>
       ${WHY[out.stopped] ? `<p class="muted">${WHY[out.stopped]} ${a.left} toy${a.left === 1 ? '' : 's'} not checked yet.</p>` : ''}
       ${a.left && out.stopped ? `<a class="btn ai" href="#/recheck?t=${Date.now()}">Check the rest</a>` : ''}
       <a class="btn ghost" href="#/vault?f=all&s=value-desc">See the Vault</a></div>`;
   }
   return `<div class="done-card">
-      <h3>${out.saved} saved${out.review ? ` · ${out.review} to check` : ''}</h3>
+      <h3>${out.saved} saved${out.review ? ` · ${out.review} to check` : ''}${out.skipped ? ` · ${out.skipped} skipped (named meanwhile)` : ''}</h3>
       ${WHY[out.stopped] ? `<p class="muted">${WHY[out.stopped]} ${a.left} toy${a.left === 1 ? ' is' : 's are'} still waiting. Tap Identify all again any time.</p>` : ''}
       ${out.review ? `<a class="btn primary big" href="#/vault?f=review">Check ${out.review} toy${out.review > 1 ? 's' : ''} ?</a>` : ''}
       ${a.left && out.stopped ? `<a class="btn ai" href="#/batch?t=${Date.now()}">Identify all again</a>` : ''}
@@ -303,7 +304,7 @@ const runCard = (title, label, big, note) => `<header class="top"><h1 class="dis
     </section>`;
 
 function attach(app, page) {
-  app.innerHTML = page('scan', runCard(active.title, `${active.total} TOY${active.total > 1 ? 'S' : ''} IN THIS RUN`, 'Working…', 'Keep the app open until it finishes.'));
+  app.innerHTML = page(active.kind === 'recheck' ? 'vault' : 'scan', runCard(active.title, `${active.total} TOY${active.total > 1 ? 'S' : ''} IN THIS RUN`, 'Working…', 'Keep the app open until it finishes.'));
   app.querySelector('#stop').onclick = () => {
     if (!active || active.finished) return;
     active.stop = true;
@@ -368,7 +369,7 @@ export async function screenRun({ app, page, params, toast }) {
   }
   app.innerHTML = page('scan', runCard('Identify all', `${queue.length} TOY${queue.length > 1 ? 'S' : ''} WAITING`, aboutDollars(estimateBatch(queue)), 'Goes one toy at a time. Keep the app open until it finishes. Your monthly cap still applies.'));
   app.querySelector('#start').onclick = () =>
-    startRun({ app, page, toast, kind: 'batch', title: 'Identify all', list: queue, run: (hooks) => runBatch(queue, { identify, priceFor, save: (t) => store.save(t), ...hooks }) });
+    startRun({ app, page, toast, kind: 'batch', title: 'Identify all', list: queue, run: (hooks) => runBatch(queue, { identify, priceFor, save: (t) => store.save(t), fresh: (id) => store.fetchOne(id), ...hooks }) });
 }
 
 export async function screenRecheck({ app, page, toast }) {
@@ -383,5 +384,5 @@ export async function screenRecheck({ app, page, toast }) {
   }
   app.innerHTML = page('vault', runCard('Check prices again', `${list.length} TOY${list.length > 1 ? 'S' : ''} CHOSEN`, aboutDollars(list.length * PER_RECHECK), 'Looks for new sold prices, one toy at a time. Keep the app open. Your monthly cap still applies.'));
   app.querySelector('#start').onclick = () =>
-    startRun({ app, page, toast, kind: 'recheck', title: 'Check prices again', list, run: (hooks) => runRecheck(list, { priceFor, save: (t) => store.save(t), ...hooks }) });
+    startRun({ app, page, toast, kind: 'recheck', title: 'Check prices again', list, run: (hooks) => runRecheck(list, { priceFor, save: (t) => store.save(t), fresh: (id) => store.fetchOne(id), ...hooks }) });
 }

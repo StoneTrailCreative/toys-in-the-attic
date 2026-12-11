@@ -31,15 +31,37 @@ const siteOf = (url) => {
   }
 };
 
-// Add researched prices without repeating a link already logged; hand-logged prices are kept as they are.
-export function mergeComps(existing = [], incoming = []) {
-  const seen = new Set(existing.map((c) => c.url).filter(Boolean));
-  return [...existing, ...incoming.filter((c) => !c.url || !seen.has(c.url))];
+// The same listing can come back with different tracking: compare site + path (+ id-like query values).
+const ID_PARAMS = ['id', 'item', 'itemid', 'itm', 'lot', 'lotid'];
+export function listingKey(url) {
+  try {
+    const u = new URL(url);
+    const keep = ID_PARAMS.filter((k) => u.searchParams.has(k)).map((k) => `${k}=${u.searchParams.get(k)}`).join('&');
+    return `${u.hostname.replace(/^www\./, '')}${u.pathname.replace(/\/+$/, '')}${keep ? '?' + keep : ''}`.toLowerCase();
+  } catch {
+    return String(url || '');
+  }
+}
+
+// Add researched prices without repeating a listing already logged or one the family deleted.
+// Hand-logged prices are kept as they are.
+export function mergeComps(existing = [], incoming = [], removed = []) {
+  const seen = new Set([...existing.map((c) => c.url), ...removed].filter(Boolean).map(listingKey));
+  const out = [...existing];
+  for (const c of incoming) {
+    if (c.url) {
+      const k = listingKey(c.url);
+      if (seen.has(k)) continue;
+      seen.add(k);
+    }
+    out.push(c);
+  }
+  return out;
 }
 
 // Apply a price lookup's findings: new prices (deduped), the estimate and the About text.
 export function applyFindings(item, found) {
-  const out = { ...item, comps: mergeComps(item.comps, keepComps(found.comps)) };
+  const out = { ...item, comps: mergeComps(item.comps, keepComps(found.comps), item.removedUrls) };
   if (found.estimate) out.estimate = { ...found.estimate, at: new Date().toISOString() };
   if (found.about) out.about = found.about;
   return out;

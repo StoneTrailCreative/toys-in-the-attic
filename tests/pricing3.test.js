@@ -67,7 +67,9 @@ test('statsFor totals estimates separately, times how many', () => {
 test('withPriceSnapshot adds a dated point only when the likely price changes, capped at 50', () => {
   let item = { comps: [sold(40)] };
   item = withPriceSnapshot(item, new Date('2026-12-01'));
-  assert.deepEqual(item.priceHistory, [{ date: '2026-12-01', likely: 40, low: 40, high: 40, count: 1 }]);
+  const { sig, ...point } = item.priceHistory[0];
+  assert.deepEqual(point, { date: '2026-12-01', likely: 40, low: 40, high: 40, count: 1 });
+  assert.ok(sig);
   item = withPriceSnapshot(item, new Date('2026-12-02'));
   assert.equal(item.priceHistory.length, 1);
   item = withPriceSnapshot({ ...item, comps: [...item.comps, sold(60)] }, new Date('2026-12-03'));
@@ -92,6 +94,61 @@ test('runRecheck merges new prices, stops at a declined cap, and stops offline',
   assert.deepEqual([out.stopped, saved.length], ['budget', 0]);
   out = await runRecheck([{ id: 'a', name: 'A', comps: [] }], deps(async () => { throw new TypeError('Failed to fetch'); }));
   assert.equal(out.stopped, 'offline');
-  out = await runRecheck([{ id: 'a', name: 'A', comps: [] }, { id: 'b', name: 'B', comps: [] }], deps(async (t) => { if (t.id === 'a') throw Object.assign(new Error('x'), { status: 500 }); return { comps: [], estimate: null, about: '' }; }));
+  out = await runRecheck([{ id: 'a', name: 'A', status: 'owned', comps: [] }, { id: 'b', name: 'B', status: 'owned', comps: [] }], deps(async (t) => { if (t.id === 'a') throw Object.assign(new Error('x'), { status: 500 }); return { comps: [], estimate: null, about: '' }; }));
   assert.deepEqual([out.stopped, out.failed, out.saved], [null, 1, 1]);
+});
+
+// ---- review fixes ----
+test('runRecheck re-reads each toy before saving and skips one sold or changed meanwhile', async () => {
+  const saved = [];
+  const now = { a: { id: 'a', name: 'A', status: 'owned', comps: [], story: 'edited on the Mac' }, b: { id: 'b', name: 'B', status: 'sold', sale: { price: 9 }, comps: [] } };
+  const out = await runRecheck([{ id: 'a', name: 'A', status: 'owned', comps: [] }, { id: 'b', name: 'B', status: 'owned', comps: [] }], {
+    priceFor: async () => ({ comps: [], estimate: null, about: 'x' }),
+    save: async (t) => (saved.push(t), t),
+    fresh: async (id) => now[id],
+  });
+  assert.deepEqual(saved.map((t) => [t.id, t.story, t.about]), [['a', 'edited on the Mac', 'x']]);
+  assert.equal(out.skipped, 1);
+});
+
+test('runBatch skips a draft that someone already named meanwhile', async () => {
+  const { runBatch } = await import('../js/ai/batch.js');
+  const saved = [];
+  await runBatch([{ id: 'a', name: 'New find', status: 'draft', batch: 'b', photos: ['p'], comps: [] }], {
+    identify: async () => ({ cands: [{ name: 'Robot', confidence: 'HIGH' }] }),
+    priceFor: async () => ({ comps: [], estimate: null, about: '' }),
+    save: async (t) => (saved.push(t), t),
+    fresh: async (id) => ({ id, name: 'Typed by Mom', status: 'owned', comps: [] }),
+  });
+  assert.equal(saved.length, 0);
+});
+
+test('mergeComps treats the same listing with different tracking as one, and dedupes within one answer', () => {
+  const merged = mergeComps([{ price: 20, url: 'https://www.ebay.com/itm/123?hash=abc&_trksid=1' }], [
+    { price: 20, url: 'https://ebay.com/itm/123?_trksid=9' },
+    { price: 30, url: 'https://b.com/lot/9' },
+    { price: 30, url: 'https://b.com/lot/9?ref=x' },
+    { price: 40, url: 'https://c.com/item?id=1' },
+    { price: 45, url: 'https://c.com/item?id=2' },
+  ]);
+  assert.deepEqual(merged.map((c) => c.price), [20, 30, 40, 45]);
+});
+
+test('a price the family deleted does not come back on a re-check', () => {
+  const merged = mergeComps([], [{ price: 20, url: 'https://e.com/itm/1' }], ['https://www.e.com/itm/1?x=1']);
+  assert.equal(merged.length, 0);
+  const item = applyFindings({ comps: [], removedUrls: ['https://e.com/itm/1'] }, { comps: [{ price: 20, type: 'sold', url: 'https://e.com/itm/1', match: 'exact' }] });
+  assert.equal(item.comps.length, 0);
+});
+
+test('price history only adds a point when the prices themselves changed', () => {
+  let item = withPriceSnapshot({ comps: [sold(40)] }, new Date('2026-12-01'));
+  // an unrelated save later, with the same prices but the likely price recomputed differently, adds nothing
+  item = withPriceSnapshot({ ...item, story: 'new story', priceHistory: [{ ...item.priceHistory[0], likely: 35 }] }, new Date('2026-12-05'));
+  assert.equal(item.priceHistory.length, 1);
+});
+
+test('absurdly wide estimates are dropped', () => {
+  assert.equal(parseComps(resp({ comps: [], estimate: { low: 1, high: 100000, why: '' } })).estimate, null);
+  assert.ok(parseComps(resp({ comps: [], estimate: { low: 20, high: 200, why: '' } })).estimate);
 });

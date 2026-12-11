@@ -55,6 +55,6 @@ export function parseComps(resp) {
 function cleanEstimate(e) {
   const low = Number(e?.low);
   const high = Number(e?.high);
-  if (!Number.isFinite(low) || !Number.isFinite(high) || low <= 0 || high < low) return null;
+  if (!Number.isFinite(low) || !Number.isFinite(high) || low <= 0 || high < low || high > low * 20) return null; // too wide to help
   return { low: Math.round(low), high: Math.round(high), why: String(e.why || '').trim().slice(0, 300) };
 }

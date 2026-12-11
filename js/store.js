@@ -25,15 +25,38 @@ export async function loadAll(force = false) {
 }
 
 export const getCached = () => cache || [];
+
+// Read one item fresh from Dropbox (and refresh the cache). null if it was deleted.
+export async function fetchOne(id) {
+  let item;
+  try {
+    item = await (await dbx.download(`/items/${id}.json`)).json();
+  } catch (e) {
+    if (e.status === 409) return null;
+    throw e;
+  }
+  if (cache) {
+    const idx = cache.findIndex((i) => i.id === id);
+    if (idx >= 0) cache[idx] = item;
+  }
+  return item;
+}
 export const find = (id) => getCached().find((i) => i.id === id);
 
 // Keep a dated point whenever the likely price changes (at most 50 points).
 export function withPriceSnapshot(item, now = new Date()) {
   const v = valuation(item);
   if (!v.count) return item;
+  // Only when the counted prices themselves change (not when an old sale ages out or another field is edited).
+  const sig = (item.comps || [])
+    .filter((c) => (c.type === 'sold' || c.type === 'auction') && Number(c.price) > 0)
+    .map((c) => `${c.price}|${c.url || ''}|${c.date || ''}`)
+    .sort()
+    .join(';');
   const hist = item.priceHistory || [];
-  if (hist.length && hist[hist.length - 1].likely === v.likely) return item;
-  const point = { date: now.toISOString().slice(0, 10), likely: v.likely, low: v.low, high: v.high, count: v.count };
+  const last = hist[hist.length - 1];
+  if (last && (last.sig ? last.sig === sig : last.likely === v.likely)) return item;
+  const point = { date: now.toISOString().slice(0, 10), likely: v.likely, low: v.low, high: v.high, count: v.count, sig };
   return { ...item, priceHistory: [...hist, point].slice(-50) };
 }
 

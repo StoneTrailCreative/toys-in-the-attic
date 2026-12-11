@@ -7,7 +7,7 @@ import * as store from './store.js';
 import { loadAiSettings, saveAiSettings, loadLedger, saveLedger } from './ai/settings.js';
 import { findOut, mountResultCard, priceFor } from './ui/addflow.js';
 import { applyFindings } from './ai/flow.js';
-import { screenBatch, screenRun, screenRecheck, setRecheckList, aboutDollars } from './ui/batchui.js';
+import { screenBatch, screenRun, screenRecheck, setRecheckList, isRunning, aboutDollars } from './ui/batchui.js';
 import { batchQueue, estimateBatch, recheckEligible, candOf, PER_RECHECK } from './ai/batch.js';
 
 const $app = document.getElementById('app');
@@ -198,6 +198,7 @@ function applyFilter(items, f, q) {
 }
 
 const picked = new Set(); // toys chosen in Select mode
+const rechecking = new Set(); // toys with a single price check in flight
 async function screenVault(params) {
   const items = await store.loadAll();
   const f = params.get('f') || 'all';
@@ -206,6 +207,7 @@ async function screenVault(params) {
   const list = sortItems(applyFilter(items, f, q), sk);
   const sel = params.get('sel') === '1';
   if (!sel) picked.clear();
+  else for (const id of [...picked]) if (!list.some((i) => i.id === id)) picked.delete(id); // only what's on screen counts
   const href = (ff, ss = sk, ssel = sel) => `#/vault?f=${ff}&s=${ss}${q ? '&q=' + encodeURIComponent(q) : ''}${ssel ? '&sel=1' : ''}`;
   const eligible = new Set(recheckEligible(list).map((i) => i.id));
   $app.innerHTML = page(
@@ -528,7 +530,8 @@ async function screenItem(id, params = new URLSearchParams()) {
   };
   document.querySelectorAll('[data-del-comp]').forEach((b) =>
     (b.onclick = () => {
-      item.comps.splice(Number(b.dataset.delComp), 1);
+      const [gone] = item.comps.splice(Number(b.dataset.delComp), 1);
+      if (gone?.url) item.removedUrls = [...(item.removedUrls || []), gone.url]; // don't bring it back on a re-check
       persist('Price removed');
     }),
   );
@@ -565,9 +568,15 @@ async function screenItem(id, params = new URLSearchParams()) {
   };
   // ---- AI: check prices again ----
   const recheckBtn = document.getElementById('ai-recheck');
+  if (recheckBtn && rechecking.has(id)) {
+    recheckBtn.disabled = true;
+    recheckBtn.textContent = 'Checking prices…';
+  }
   if (recheckBtn)
     recheckBtn.onclick = async () => {
-      if (recheckBtn.disabled) return;
+      if (recheckBtn.disabled || rechecking.has(id)) return;
+      if (isRunning()) return toast('A run is going. Check this toy when it finishes.');
+      rechecking.add(id);
       recheckBtn.disabled = true;
       const pb = driveProgress(document.getElementById('ai-status'));
       pb.stage('price');
@@ -578,18 +587,21 @@ async function screenItem(id, params = new URLSearchParams()) {
           recheckBtn.disabled = false;
           return;
         }
-        const before = (item.comps || []).length;
-        const updated = applyFindings(item, found);
+        const cur = (await store.fetchOne(id)) || item; // save onto the latest copy
+        const before = (cur.comps || []).length;
+        const updated = applyFindings(cur, found);
         await store.save(updated);
         const added = updated.comps.length - before;
         pb.done('Done');
-        toast(added ? `Added ${added} new price${added > 1 ? 's' : ''}` : 'No new prices found');
-        screenItem(id);
+        toast(added ? `${cur.name}: added ${added} new price${added > 1 ? 's' : ''}` : `${cur.name}: no new prices found`);
+        if (location.hash.startsWith(`#/item/${id}`)) screenItem(id);
       } catch (e) {
         console.error(e);
         pb.hide();
         recheckBtn.disabled = false;
         toast(e.message || 'Something went wrong. Try again.');
+      } finally {
+        rechecking.delete(id);
       }
     };
   // ---- AI: find out what it is ----
