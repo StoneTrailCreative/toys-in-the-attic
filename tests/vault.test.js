@@ -86,3 +86,7 @@ test('drafts never count as multiples', () => {
   assert.equal(multipleIds(items).size, 0);
   assert.equal(statsFor(items).multiples, 0);
 });
+
+test('statsFor counts toys needing review', () => {
+  assert.equal(statsFor([mk('a', { review: { reason: 'unsure', cands: [] } }), mk('b'), mk('c', { status: 'sold', review: { reason: 'x', cands: [] } })]).review, 1);
+});

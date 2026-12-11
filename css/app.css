@@ -216,3 +216,19 @@ details.card summary{font-weight:700;cursor:pointer;min-height:28px;list-style:n
 .progress-label{color:var(--soft);font-size:13px;text-align:center}
 @keyframes shimmer{to{background-position:-200% 0}}
 @media (prefers-reduced-motion:reduce){.progress-track i{animation:none}}
+
+/* ---- Batch cataloging ---- */
+.pick-card{position:relative;display:flex;flex-direction:column;gap:6px;background:var(--card);border:1.5px solid var(--line2);border-radius:24px;padding:20px 18px;box-shadow:var(--shadow);min-height:120px}
+.pick-card b{font:700 22px var(--head)}.pick-card small{color:var(--soft);font-size:15px;line-height:1.4}
+.pill{align-self:flex-start;font:700 11px var(--head);letter-spacing:1.5px;border-radius:999px;padding:3px 10px}
+.pill.mint{background:rgba(61,220,151,.18);border:1.5px solid rgba(61,220,151,.7);color:var(--mint)}
+.pill.sky{background:rgba(76,201,240,.18);border:1.5px solid rgba(76,201,240,.7);color:var(--sky)}
+.batch-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.toy-num{font:700 34px var(--head)}
+.rev{position:absolute;top:12px;left:12px;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:rgba(255,179,71,.25);border:1.5px solid rgba(255,179,71,.85);color:#fff;font:700 15px var(--head)}
+.rev ~ .qty{left:44px}
+.rev.inline{position:static;display:inline-grid;vertical-align:middle;width:30px;height:30px}
+.spots{margin:0;padding-left:22px;display:flex;flex-direction:column;gap:6px;text-align:left}
+.spots li b{display:block}.spots li small{color:var(--muted)}
+.run-card{display:flex;flex-direction:column;gap:12px}
+#run .progress-label{font-size:15px;color:#fff}

@@ -6,6 +6,8 @@ import * as dbx from './dropbox.js';
 import * as store from './store.js';
 import { loadAiSettings, saveAiSettings, loadLedger, saveLedger } from './ai/settings.js';
 import { findOut, mountResultCard } from './ui/addflow.js';
+import { screenBatch, screenRun, aboutDollars } from './ui/batchui.js';
+import { batchQueue, estimateBatch } from './ai/batch.js';
 
 const $app = document.getElementById('app');
 const esc = (s) =>
@@ -114,13 +116,18 @@ async function screenHome() {
     : '';
   const owned = items.filter((i) => i.status !== 'sold');
   const noStory = owned.filter((i) => i.legacy && !i.story).length;
-  const drafts = owned.filter((i) => i.status === 'draft').length;
+  const queue = batchQueue(items);
+  const queued = new Set(queue.map((i) => i.id));
+  const drafts = owned.filter((i) => i.status === 'draft' && !queued.has(i.id)).length;
+  const toCheck = owned.filter((i) => i.review).length;
   const recent = owned.slice(0, 6);
   const TILE = { orange: ['magnifying-glass', 'amber'], purple: ['pencil-simple', 'pink'], yellow: ['scan', 'violet'], sky: ['package', 'sky'] };
   const move = (href, kind, title, sub) =>
     `<a class="move" href="${href}">${tile(TILE[kind][0], TILE[kind][1])}<span class="grow"><b>${title}</b><small>${sub}</small></span><span class="chev">${phIcon('caret-right', 18)}</span></a>`;
   const moves = [
-    drafts ? move('#/vault?f=draft', 'sky', 'Finish group-scan drafts', `${drafts} item${drafts > 1 ? 's' : ''} waiting for a name`) : '',
+    queue.length ? move('#/batch', 'yellow', `Identify ${queue.length} toy${queue.length > 1 ? 's' : ''}`, `Snapped and waiting · ${aboutDollars(estimateBatch(queue))}`) : '',
+    toCheck ? move('#/vault?f=review', 'orange', `Check ${toCheck} toy${toCheck > 1 ? 's' : ''}`, "The AI wasn't sure what they are") : '',
+    drafts ? move('#/vault?f=draft', 'sky', 'Finish older drafts', `${drafts} item${drafts > 1 ? 's' : ''} waiting for a name`) : '',
     t.needPrice ? move('#/vault?f=needprice', 'orange', 'Log sold prices', `${t.needPrice} item${t.needPrice > 1 ? 's have' : ' has'} no price yet`) : '',
     noStory ? move('#/vault?f=legacy', 'purple', 'Add a story', `${noStory} item${noStory > 1 ? 's' : ''} from the original collection`) : '',
     !items.length ? move('#/scan', 'yellow', 'Scan your first toy', 'Tap the white Scan button below') : '',
@@ -160,6 +167,7 @@ const FILTERS = [
   ['comic', 'Comics'],
   ['legacy', 'His collection'],
   ['needprice', 'Needs price'],
+  ['review', 'Needs review'],
   ['keep', 'Keep'],
   ['draft', 'Drafts'],
   ['multi', 'Multiples'],
@@ -174,6 +182,7 @@ function applyFilter(items, f, q) {
     if (f === 'legacy') out = out.filter((i) => i.legacy);
     if (f === 'needprice') out = out.filter((i) => !store.valuation(i).count);
     if (f === 'keep') out = out.filter((i) => i.keep);
+    if (f === 'review') out = out.filter((i) => i.review);
     if (f === 'draft') out = out.filter((i) => i.status === 'draft');
     if (f === 'multi') {
       const ids = multipleIds(items);
@@ -199,12 +208,14 @@ async function screenVault(params) {
     `<header class="top"><h1 class="display">The Vault</h1><span class="mono muted">${items.filter((i) => i.status !== 'sold').length} items</span></header>
     <label class="search">${icon('search', 18)}<span class="sr">Search the vault</span><input id="q" value="${esc(q)}" placeholder="Search name, year, box…"></label>
     <div class="chips" role="group" aria-label="Filter">${FILTERS.map(([k, l]) => `<a class="chip ${f === k ? 'on' : ''} ${k === 'legacy' ? 'legacy' : ''}" href="${href(k)}">${l}</a>`).join('')}</div>
+    ${f === 'draft' && batchQueue(items).length ? `<a class="move" href="#/batch">${tile('sparkle', 'violet')}<span class="grow"><b>Identify all ${batchQueue(items).length}</b><small>${aboutDollars(estimateBatch(batchQueue(items)))}</small></span></a>` : ''}
     <label class="sortbar"><span>Sort</span><select id="sort" aria-label="Sort the vault">${SORTS.map(([k, l]) => `<option value="${k}" ${k === sk ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     ${list.length ? `<div class="grid">${list
       .map((i) => {
         const v = store.valuation(i);
         return `<a class="toycard r-${(i.rarity || 'common').toLowerCase()}" href="#/item/${i.id}">${photoBox(i)}
           ${i.legacy ? '<span class="his" aria-label="From his collection">HIS</span>' : ''}
+          ${i.review ? '<span class="rev" aria-label="Needs review">?</span>' : ''}
           ${qty(i) > 1 ? `<span class="qty" aria-label="${qty(i)} of these">×${qty(i)}</span>` : ''}
           <b>${esc(i.name || 'Untitled')}</b>
           <span class="row"><small>${esc(i.year || '')}</small>${i.rarity ? `<span class="rar ${i.rarity.toLowerCase()}">${esc(i.rarity.toUpperCase())}</span>` : ''}</span>
@@ -226,7 +237,7 @@ function screenScanOne() {
   $app.innerHTML = page(
     'scan',
     `<header class="top"><h1 class="display">Scan</h1>
-      <div class="seg" role="group" aria-label="Scan mode"><a href="#/scan?mode=one" class="on">One toy</a><a href="#/scan?mode=group">Group</a></div></header>
+      <div class="seg" role="group" aria-label="Scan mode"><a href="#/scan?mode=one" class="on">One toy</a><a href="#/scan?mode=batch">Batch</a></div></header>
     <div id="flow"></div>`,
   );
   const flow = document.getElementById('flow');
@@ -340,141 +351,10 @@ function screenScanOne() {
   stepSnap();
 }
 
-let pending = []; // File objects captured this session
 function screenScan(params) {
-  const mode = params.get('mode') || 'one';
-  if (mode === 'one') return screenScanOne();
-  pending = [];
-  const one = mode === 'one';
-  $app.innerHTML = page(
-    'scan',
-    `<header class="top"><h1 class="display">Scan</h1>
-      <div class="seg" role="group" aria-label="Scan mode"><a href="#/scan?mode=one" class="${one ? 'on' : ''}">One item</a><a href="#/scan?mode=group" class="${one ? '' : 'on'}">Group</a></div></header>
-    <label class="capture">
-      <input id="cam" type="file" accept="image/*" capture="environment" ${one ? 'multiple' : ''}>
-      ${icon('scan', 40, 1.8)}<b>${one ? 'Take photos' : 'Take a group photo'}</b>
-      <small>${one ? 'Front, back, the copyright stamp, accessories' : 'Spread toys out, no overlaps'}</small>
-    </label>
-    <div class="label">OR</div>
-    <label class="btn ghost file-btn"><input id="gal" type="file" accept="image/*" multiple>Choose from gallery</label>
-    <div id="previews" class="previews"></div>
-    <form id="form" class="form" hidden>
-      ${one ? `
-      <button type="button" class="btn ai" id="aiscan">Identify with AI <span class="cost">~3¢</span></button>
-      <button type="button" class="btn ghost" id="lens">${icon('search', 20, 2.2)} Identify with Google Lens</button>
-      <small class="muted hint">Opens your phone's share menu. Pick <b>Google Lens</b> (or the Google app), then come back and type what it found.</small>
-      <label>Name (or let the AI fill it in)<input name="name" placeholder="e.g. Tin wind-up robot"></label>
-      <div class="two"><label>Year or era<input name="year" placeholder="1960s"></label>
-      <label>Category<select name="category"><option value="toy">Toy</option><option value="comic">Comic</option><option value="other">Other</option></select></label></div>
-      <div class="two"><label>Condition<select name="condition"><option value="">—</option>${CONDITIONS.map((c) => `<option>${c}</option>`).join('')}</select></label>
-      <label>Attic box<input name="box" placeholder="Box 3"></label></div>
-      <label class="check"><input type="checkbox" name="legacy" checked> From his collection</label>
-      <label>Story or notes<textarea name="story" rows="2" placeholder="Where it came from, a memory…"></textarea></label>
-      ` : `
-      <label>How many items are in the photo?<input name="count" type="number" min="1" max="40" value="4" required></label>
-      <div class="two"><label>Attic box<input name="box" placeholder="Box 3"></label><label class="check"><input type="checkbox" name="legacy" checked> From his collection</label></div>
-      <small class="muted hint">Each item becomes a draft card using this photo. Open each draft later to name it and add close-ups.</small>`}
-      <button class="btn primary" id="save">${one ? 'Add to the vault' : 'Create drafts'}</button>
-    </form>`,
-  );
-  const previews = document.getElementById('previews');
-  const form = document.getElementById('form');
-  const onFiles = (files) => {
-    pending.push(...files);
-    previews.innerHTML = pending.map((f) => `<img src="${URL.createObjectURL(f)}" alt="Captured photo">`).join('');
-    form.hidden = !pending.length;
-  };
-  document.getElementById('cam').onchange = (e) => onFiles([...e.target.files]);
-  document.getElementById('gal').onchange = (e) => onFiles([...e.target.files]);
-  const lens = document.getElementById('lens');
-  if (lens)
-    lens.onclick = async () => {
-      if (!pending.length) return;
-      if (navigator.canShare?.({ files: [pending[0]] })) {
-        try {
-          await navigator.share({ files: [pending[0]], title: 'Identify this toy' });
-        } catch {}
-      } else {
-        window.open('https://lens.google.com/', '_blank');
-        toast('Upload the photo in Google Lens, then type the name here.');
-      }
-    };
-  const oneItem = (fd, status) => ({
-    id: store.newId(),
-    createdAt: new Date().toISOString(),
-    name: (fd.get('name') || '').trim() || 'New find',
-    year: (fd.get('year') || '').trim(),
-    category: fd.get('category'),
-    condition: fd.get('condition'),
-    conditionSource: 'you',
-    box: (fd.get('box') || '').trim(),
-    legacy: fd.get('legacy') === 'on',
-    story: (fd.get('story') || '').trim(),
-    status,
-    comps: [],
-  });
-  const aiscan = document.getElementById('aiscan');
-  if (aiscan)
-    aiscan.onclick = async () => {
-      if (!pending.length) return toast('Take a photo first.');
-      aiscan.disabled = true;
-      aiscan.textContent = 'Saving photos…';
-      try {
-        const item = oneItem(new FormData(form), 'draft');
-        await store.addPhotos(item, pending);
-        await store.save(item);
-        location.hash = `#/item/${item.id}?ai=identify`;
-      } catch (err) {
-        console.error(err);
-        toast('Could not save. Check your connection and try again.');
-        aiscan.disabled = false;
-        aiscan.innerHTML = 'Identify with AI <span class="cost">~3¢</span>';
-      }
-    };
-  form.onsubmit = async (e) => {
-    e.preventDefault();
-    const fd = new FormData(form);
-    if (one && !(fd.get('name') || '').trim()) return toast('Add a name, or tap Identify with AI.');
-    const btn = document.getElementById('save');
-    btn.disabled = true;
-    btn.textContent = 'Saving to Dropbox…';
-    try {
-      if (one) {
-        const item = oneItem(fd, 'owned');
-        await store.addPhotos(item, pending);
-        await store.save(item);
-        toast('Added to the vault');
-        location.hash = `#/item/${item.id}`;
-      } else {
-        const count = Math.max(1, Math.min(40, Number(fd.get('count')) || 1));
-        const groupId = store.newId();
-        const holder = { id: 'group-' + groupId, photos: [] };
-        await store.addPhotos(holder, pending);
-        for (let n = 1; n <= count; n++) {
-          await store.save({
-            id: `${groupId}-${n}`,
-            createdAt: new Date().toISOString(),
-            name: `Draft ${n} of ${count}`,
-            category: 'toy',
-            box: fd.get('box').trim(),
-            legacy: fd.get('legacy') === 'on',
-            status: 'draft',
-            photos: [...holder.photos],
-            comps: [],
-          });
-        }
-        toast(`${count} drafts created`);
-        location.hash = '#/vault?f=draft';
-      }
-    } catch (err) {
-      console.error(err);
-      toast('Could not save. Check your connection and try again.');
-      btn.disabled = false;
-      btn.textContent = 'Try again';
-    }
-  };
+  if ((params.get('mode') || 'one') === 'one') return screenScanOne();
+  return screenBatch({ app: $app, page, params, toast }); // 'batch' (old 'group' links land here too)
 }
-
 // ---- Item detail ----
 async function screenItem(id, params = new URLSearchParams()) {
   await store.loadAll();
@@ -492,8 +372,12 @@ async function screenItem(id, params = new URLSearchParams()) {
       <a class="icon-btn float" href="#/vault" aria-label="Back to vault">${icon('back', 20, 2.2)}</a></div>
     <div class="pad">
       <div class="badges">${item.rarity ? `<span class="rar ${item.rarity.toLowerCase()}">${esc(item.rarity.toUpperCase())}</span>` : ''}${item.legacy ? '<span class="tag legacy">FROM HIS COLLECTION</span>' : ''}${item.status === 'draft' ? '<span class="tag">DRAFT</span>' : ''}</div>
-      <h1>${esc(item.name || 'Untitled')}${qty(item) > 1 ? ` <span class="qty inline">×${qty(item)}</span>` : ''}</h1>
+      <h1>${item.review ? '<span class="rev inline" aria-label="Needs review">?</span> ' : ''}${esc(item.name || 'Untitled')}${qty(item) > 1 ? ` <span class="qty inline">×${qty(item)}</span>` : ''}</h1>
       <p class="muted">${[item.year, item.maker, item.variant, item.condition && item.condition + ' (your call)', item.box].filter(Boolean).map(esc).join(' · ')}</p>
+      ${item.spot ? `<p class="muted">In the table photo: ${esc(item.spot)}</p>` : ''}
+      ${item.review ? `<section class="card review-card"><div class="label">CHECK THIS ONE</div>
+        <p class="muted">${item.review.cands?.length ? "The AI wasn't sure. Is it one of these?" : "The AI couldn't tell what this is. Type its name below."}</p>
+        <div id="review-out"></div></section>` : ''}
       ${item.story ? `<p class="story">“${esc(item.story)}”</p>` : ''}
 
       <section class="card">
@@ -516,8 +400,8 @@ async function screenItem(id, params = new URLSearchParams()) {
         </form>
       </section>
 
-      <section class="card ai-card"><div class="label">AI</div>
-        <button type="button" class="btn ai" id="ai-find">Find out what it is <span class="cost">~18¢</span></button>
+      <section class="card ai-card" ${item.review ? 'hidden' : ''}><div class="label">AI</div>
+        <button type="button" class="btn ai" id="ai-find" ${item.review ? 'hidden' : ''}>Find out what it is <span class="cost">~18¢</span></button>
         <div id="ai-status">${progressBar()}</div>
         <div id="ai-out"></div>
 </section>
@@ -649,7 +533,15 @@ async function screenItem(id, params = new URLSearchParams()) {
       findBtn.disabled = false;
     }
   };
-  if (params.get('ai') === 'find') {
+  if (item.review) {
+    const firstPhoto = document.querySelector('.gallery img');
+    mountResultCard(document.getElementById('review-out'), item, { cands: item.review.cands || [], pick: 0, found: null, declinedPrice: false }, {
+      photoUrl: firstPhoto?.src || '',
+      onError: (e) => toast(e.message || 'Something went wrong. Try again.'),
+      onSaved: () => { toast('Saved'); screenItem(id); },
+    });
+  }
+  if (params.get('ai') === 'find' && !item.review) {
     history.replaceState(null, '', `#/item/${item.id}`);
     findBtn.click();
   }
@@ -745,7 +637,8 @@ async function screenStats() {
       ${tileBox('#/vault?f=all&s=recent', 'Toys owned', st.owned, st.pieces !== st.owned ? `${st.pieces} pieces counting multiples` : '')}
       ${tileBox('#/vault?f=legacy', 'His collection', st.legacy, '', 'pink')}
       ${tileBox('#/vault?f=needprice', 'Need a price', st.needPrice, '', 'amber')}
-      ${tileBox('#/vault?f=draft', 'Drafts', st.drafts, 'waiting for a name', 'sky')}
+      ${tileBox('#/vault?f=review', 'Needs review', st.review, "the AI wasn't sure", 'amber')}
+      ${tileBox('#/vault?f=draft', 'Drafts', st.drafts, 'waiting to be identified', 'sky')}
       ${tileBox('#/vault?f=multi', 'Multiples', st.multiples, 'toys we have more than one of')}
       ${tileBox('#/sell', 'Sold', st.sold, `${money(st.received)} received`)}
       ${tileBox('#/sell', 'Profit', money(st.realized), 'after fees and cost', 'mint')}
@@ -897,7 +790,8 @@ async function route() {
   const parts = path.split('/').filter(Boolean);
   try {
     if (parts[0] === 'vault') await screenVault(params);
-    else if (parts[0] === 'scan') screenScan(params);
+    else if (parts[0] === 'scan') await screenScan(params);
+    else if (parts[0] === 'batch') await screenRun({ app: $app, page, params, toast });
     else if (parts[0] === 'item') await screenItem(parts[1], params);
     else if (parts[0] === 'sell') await screenSell();
     else if (parts[0] === 'stats' || parts[0] === 'market') await screenStats();

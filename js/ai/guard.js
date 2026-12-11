@@ -6,7 +6,7 @@ import { checkBudget, allowExtra, recordCharge } from './budget.js';
 export function makeGuard({ loadSettings, loadLedger, saveLedger, askOverCap, showFlag }) {
   return async function guardedAiCall(kind, label, run) {
     const { key } = await loadSettings();
-    if (!key) throw Object.assign(new Error('Add your AI key in Settings first.'), { status: 0, sent: false });
+    if (!key) throw Object.assign(new Error('Add your AI key in Settings first.'), { status: 0, sent: false, code: 'nokey' });
 
     const estimate = ESTIMATE[kind];
     let ledger = await loadLedger();

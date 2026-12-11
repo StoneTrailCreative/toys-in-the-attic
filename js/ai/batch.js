@@ -19,7 +19,8 @@ export function markReview(item, reason, cands = []) {
   return out;
 }
 
-const isOffline = (e) => e instanceof TypeError || (typeof navigator !== 'undefined' && navigator.onLine === false);
+const isOffline = (e) => e instanceof TypeError || (e?.status === 0 && e?.code !== 'nokey') || (typeof navigator !== 'undefined' && navigator.onLine === false);
+const isKeyProblem = (e) => e?.code === 'nokey' || e?.status === 401 || e?.status === 403;
 
 // deps: identify(toy)→{cands}|{declined}, priceFor(toy,cand)→{comps}|{declined}, save(toy)→toy,
 // onProgress({index,total,stage,toy}), shouldStop()→bool. Returns {saved, review, stopped}.
@@ -61,6 +62,7 @@ export async function runBatch(queue, { identify, priceFor, save, onProgress = (
       await save(done);
       out.saved++;
     } catch (e) {
+      if (isKeyProblem(e)) return { ...out, stopped: 'nokey' };
       if (isOffline(e)) return { ...out, stopped: 'offline' };
       try {
         await save(markReview(toy, 'error', toy.tableCands || []));

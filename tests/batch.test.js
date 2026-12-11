@@ -122,3 +122,19 @@ test('runBatch honours Stop between toys and reports progress', async () => {
   assert.deepEqual(f.saved.map((t) => t.id), ['a']);
   assert.deepEqual(seen[0], [1, 3, 'look']);
 });
+
+test('runBatch: the AI service unreachable (status 0) stops as offline', async () => {
+  const f = fakes({ identify: async () => { throw Object.assign(new Error('Could not reach the AI service.'), { status: 0, sent: true }); } });
+  const out = await runBatch([draft('a'), draft('b')], f.deps);
+  assert.equal(out.stopped, 'offline');
+  assert.equal(f.saved.length, 0);
+});
+
+test('runBatch: a missing or rejected AI key stops the run instead of marking every toy', async () => {
+  for (const err of [Object.assign(new Error('Add your AI key in Settings first.'), { status: 0, sent: false, code: 'nokey' }), Object.assign(new Error('Check your AI key'), { status: 401, sent: false })]) {
+    const f = fakes({ identify: async () => { throw err; } });
+    const out = await runBatch([draft('a'), draft('b')], f.deps);
+    assert.equal(out.stopped, 'nokey');
+    assert.equal(f.saved.length, 0);
+  }
+});

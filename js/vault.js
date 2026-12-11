@@ -80,6 +80,7 @@ export function statsFor(items) {
     top3: sortItems(priced, 'value-desc').slice(0, 3),
     decades: [...decades.values()].sort((a, b) => a.decade - b.decade),
     multiples: names.size,
+    review: owned.filter((i) => i.review).length,
   };
 }
 

@@ -2,7 +2,7 @@
 export const RATES = { model: 'claude-sonnet-5-5', inPerM: 2, outPerM: 10, perSearch: 0.01 };
 
 // What a call is assumed to cost before it runs (used for the cap check).
-export const ESTIMATE = { identify: 0.05, research: 0.25 };
+export const ESTIMATE = { identify: 0.05, research: 0.25, table: 0.1 };
 
 export function costFromUsage(usage = {}) {
   const input = usage.input_tokens || 0;
