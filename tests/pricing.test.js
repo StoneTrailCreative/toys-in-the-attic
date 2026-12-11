@@ -20,5 +20,5 @@ test('formatCents shows cents under a dollar and dollars above', () => {
 });
 test('rates and estimates match the spec', () => {
   assert.deepEqual(RATES, { model: 'claude-sonnet-5-5', inPerM: 2, outPerM: 10, perSearch: 0.01 });
-  assert.deepEqual(ESTIMATE, { identify: 0.05, research: 0.25, table: 0.1 });
+  assert.deepEqual(ESTIMATE, { identify: 0.05, research: 0.25, table: 0.15 });
 });

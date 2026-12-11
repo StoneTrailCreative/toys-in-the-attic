@@ -19,7 +19,11 @@ export function markReview(item, reason, cands = []) {
   return out;
 }
 
-const isOffline = (e) => e instanceof TypeError || (e?.status === 0 && e?.code !== 'nokey') || (typeof navigator !== 'undefined' && navigator.onLine === false);
+// Only a failed network request counts as offline; a TypeError from a bug must not stop the run.
+const isOffline = (e) =>
+  (e instanceof TypeError && /fetch|network|load failed/i.test(e.message)) ||
+  (e?.status === 0 && e?.code !== 'nokey') ||
+  (typeof navigator !== 'undefined' && navigator.onLine === false);
 const isKeyProblem = (e) => e?.code === 'nokey' || e?.status === 401 || e?.status === 403;
 
 // deps: identify(toy)→{cands}|{declined}, priceFor(toy,cand)→{comps}|{declined}, save(toy)→toy,
@@ -30,8 +34,8 @@ export async function runBatch(queue, { identify, priceFor, save, onProgress = (
     if (shouldStop()) return { ...out, stopped: 'stopped' };
     const toy = queue[n];
     const progress = (stage) => onProgress({ index: n + 1, total: queue.length, stage, toy });
+    let cands = toy.tableCands;
     try {
-      let cands = toy.tableCands;
       if (!cands) {
         progress('look');
         const id = await identify(toy);
@@ -65,7 +69,7 @@ export async function runBatch(queue, { identify, priceFor, save, onProgress = (
       if (isKeyProblem(e)) return { ...out, stopped: 'nokey' };
       if (isOffline(e)) return { ...out, stopped: 'offline' };
       try {
-        await save(markReview(toy, 'error', toy.tableCands || []));
+        await save(markReview(toy, 'error', cands || [])); // keep any guesses already paid for
         out.review++;
       } catch {
         return { ...out, stopped: 'offline' };

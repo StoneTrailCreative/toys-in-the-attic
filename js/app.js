@@ -365,6 +365,8 @@ async function screenItem(id, params = new URLSearchParams()) {
   }
   const v = store.valuation(item);
   const a = advise(item);
+  // A toy marked '?' because the AI errored (not unsure) can try again, unless it came from a shared table photo.
+  const retryable = item.review?.reason === 'error' && !item.spot;
   const ebay = `https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(item.name || '')}&LH_Sold=1&LH_Complete=1`;
   const bars = [1, 2, 3, 4, 5].map((n) => `<span class="${n <= ({ None: 0, Thin: 2, Fair: 3, Good: 5 }[v.quality] || 0) ? 'on' : ''}"></span>`).join('');
   $app.innerHTML = `<main class="screen item">
@@ -400,8 +402,8 @@ async function screenItem(id, params = new URLSearchParams()) {
         </form>
       </section>
 
-      <section class="card ai-card" ${item.review ? 'hidden' : ''}><div class="label">AI</div>
-        <button type="button" class="btn ai" id="ai-find" ${item.review ? 'hidden' : ''}>Find out what it is <span class="cost">~18¢</span></button>
+      <section class="card ai-card" ${item.review && !retryable ? 'hidden' : ''}><div class="label">${retryable ? 'OR TRY THE AI AGAIN' : 'AI'}</div>
+        <button type="button" class="btn ai" id="ai-find" ${item.review && !retryable ? 'hidden' : ''}>Find out what it is <span class="cost">~18¢</span></button>
         <div id="ai-status">${progressBar()}</div>
         <div id="ai-out"></div>
 </section>

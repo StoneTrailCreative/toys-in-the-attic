@@ -138,3 +138,36 @@ test('runBatch: a missing or rejected AI key stops the run instead of marking ev
     assert.equal(f.saved.length, 0);
   }
 });
+
+test('runBatch: a TypeError from our own code is not "offline" — the toy is marked, guesses kept', async () => {
+  const f = fakes({ onProgress: (p) => { if (p.stage === 'price') throw new TypeError("Cannot read properties of null (reading 'querySelector')"); } });
+  const out = await runBatch([draft('a'), draft('b')], f.deps);
+  assert.equal(out.stopped, null);
+  assert.equal(f.saved[0].review.reason, 'error');
+  assert.equal(f.saved[0].review.cands[0].name, 'Robot a');
+});
+
+test('runBatch: a network TypeError ("Failed to fetch") still stops as offline', async () => {
+  const f = fakes({ identify: async () => { throw new TypeError('Failed to fetch'); } });
+  assert.equal((await runBatch([draft('a')], f.deps)).stopped, 'offline');
+});
+
+test('runBatch: an AI error after identify keeps the paid-for guesses', async () => {
+  const f = fakes({ priceFor: async () => { throw Object.assign(new Error('Overloaded'), { status: 529, sent: true }); } });
+  await runBatch([draft('a')], f.deps);
+  assert.equal(f.saved[0].review.reason, 'error');
+  assert.equal(f.saved[0].review.cands[0].name, 'Robot a');
+});
+
+test('parseTable keeps the complete toys from a cut-off answer', () => {
+  const full = JSON.stringify({ toys: [{ spot: 'a', candidates: [cand('One')] }, { spot: 'b', candidates: [cand('Two')] }, { spot: 'c', candidates: [cand('Three')] }] });
+  const cut = full.slice(0, full.indexOf('Three') + 2);
+  const out = parseTable(resp('```json\n' + cut));
+  assert.deepEqual(out.toys.map((t) => t.spot), ['a', 'b']);
+});
+
+test('table request asks for at most 2 guesses per toy and has room for 40 toys', () => {
+  const r = buildTableRequest({ mediaType: 'image/jpeg', base64: 'AAA' });
+  assert.match(r.system, /At most 2 candidates/);
+  assert.ok(r.max_tokens >= 12000);
+});
