@@ -51,6 +51,13 @@ export function multipleIds(items) {
   return ids;
 }
 
+// The AI's best guess, shown only while the toy has no counted sold prices. Never part of any value.
+export function shownEstimate(item) {
+  const e = item?.estimate;
+  if (!e || !(e.low > 0) || !(e.high >= e.low) || valuation(item).count) return null;
+  return e;
+}
+
 export function statsFor(items) {
   const owned = items.filter((i) => i.status !== 'sold');
   const sold = items.filter((i) => i.status === 'sold');
@@ -81,6 +88,10 @@ export function statsFor(items) {
     decades: [...decades.values()].sort((a, b) => a.decade - b.decade),
     multiples: names.size,
     review: owned.filter((i) => i.review).length,
+    estimates: owned.reduce((acc, i) => {
+      const e = shownEstimate(i);
+      return e ? { count: acc.count + 1, low: acc.low + e.low * qty(i), high: acc.high + e.high * qty(i) } : acc;
+    }, { count: 0, low: 0, high: 0 }),
   };
 }
 

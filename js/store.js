@@ -27,7 +27,19 @@ export async function loadAll(force = false) {
 export const getCached = () => cache || [];
 export const find = (id) => getCached().find((i) => i.id === id);
 
+// Keep a dated point whenever the likely price changes (at most 50 points).
+export function withPriceSnapshot(item, now = new Date()) {
+  const v = valuation(item);
+  if (!v.count) return item;
+  const hist = item.priceHistory || [];
+  if (hist.length && hist[hist.length - 1].likely === v.likely) return item;
+  const point = { date: now.toISOString().slice(0, 10), likely: v.likely, low: v.low, high: v.high, count: v.count };
+  return { ...item, priceHistory: [...hist, point].slice(-50) };
+}
+
 export async function save(item) {
+  const snap = withPriceSnapshot(item);
+  if (snap.priceHistory !== item.priceHistory) item.priceHistory = snap.priceHistory;
   item.updatedAt = new Date().toISOString();
   item.history = item.history || [];
   await dbx.upload(`/items/${item.id}.json`, new Blob([JSON.stringify(item, null, 2)], { type: 'application/json' }));

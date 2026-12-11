@@ -17,9 +17,32 @@ export function keepComps(comps = []) {
       date: c.date || null,
       note: [c.title, c.match === 'close' ? 'close match' : ''].filter(Boolean).join(' · '),
       url: c.url,
+      site: siteOf(c.url),
       source: 'ai',
       added,
     }));
+}
+
+const siteOf = (url) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+};
+
+// Add researched prices without repeating a link already logged; hand-logged prices are kept as they are.
+export function mergeComps(existing = [], incoming = []) {
+  const seen = new Set(existing.map((c) => c.url).filter(Boolean));
+  return [...existing, ...incoming.filter((c) => !c.url || !seen.has(c.url))];
+}
+
+// Apply a price lookup's findings: new prices (deduped), the estimate and the About text.
+export function applyFindings(item, found) {
+  const out = { ...item, comps: mergeComps(item.comps, keepComps(found.comps)) };
+  if (found.estimate) out.estimate = { ...found.estimate, at: new Date().toISOString() };
+  if (found.about) out.about = found.about;
+  return out;
 }
 
 export function applyCandidate(item, cand) {

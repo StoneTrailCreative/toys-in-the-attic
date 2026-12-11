@@ -6,7 +6,7 @@ import { callClaude } from '../ai/claude.js';
 import { buildIdentifyRequest, parseIdentify } from '../ai/identify.js';
 import { buildResearchRequest, parseComps } from '../ai/research.js';
 import { photoForAi } from '../ai/images.js';
-import { shouldAutoPrice, keepComps, applyCandidate, previewRange } from '../ai/flow.js';
+import { shouldAutoPrice, applyFindings, applyCandidate, previewRange } from '../ai/flow.js';
 import * as store from '../store.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -114,7 +114,7 @@ export function mountResultCard(el, item, result, { onSaved, onError, photoUrl }
     updated.legacy = el.querySelector('[data-his]').checked;
     const story = el.querySelector('[data-story]').value.trim();
     if (story) updated.story = story;
-    if (withPrices && state.found) updated.comps = [...(item.comps || []), ...keepComps(state.found.comps)];
+    if (withPrices && state.found) updated = applyFindings(updated, state.found);
     state.busy = 'Saving…';
     render();
     driveProgress(el).stage('saving');

@@ -28,7 +28,7 @@ test('buildResearchRequest enables web search and describes the item', () => {
   assert.equal(body.tools[0].name, 'web_search');
   assert.equal(body.tools[0].type, 'web_search_20250305');
   assert.equal(body.tools[0].max_uses, 5);
-  assert.equal(body.max_tokens, 2500);
+  assert.equal(body.max_tokens, 3500); // room for the estimate and About text
   assert.match(body.messages[0].content, /Tin robot/);
   assert.match(body.messages[0].content, /Yonezawa/);
 });

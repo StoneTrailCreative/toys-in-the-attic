@@ -1,5 +1,5 @@
 // "Identify all": run the batch drafts one at a time, saving each as it finishes.
-import { shouldAutoPrice, keepComps, applyCandidate } from './flow.js';
+import { shouldAutoPrice, applyFindings, applyCandidate } from './flow.js';
 
 export const PER_TOY = { photo: 0.18, table: 0.15 };
 
@@ -61,9 +61,8 @@ export async function runBatch(queue, { identify, priceFor, save, onProgress = (
         out.saved++;
         return { ...out, stopped: 'budget' };
       }
-      done.comps = [...(toy.comps || []), ...keepComps(found.comps)];
       progress('save');
-      await save(done);
+      await save(applyFindings(done, found));
       out.saved++;
     } catch (e) {
       if (isKeyProblem(e)) return { ...out, stopped: 'nokey' };
@@ -74,6 +73,35 @@ export async function runBatch(queue, { identify, priceFor, save, onProgress = (
       } catch {
         return { ...out, stopped: 'offline' };
       }
+    }
+  }
+  return out;
+}
+
+// ---- Check prices again, for many toys ----
+export const PER_RECHECK = 0.15;
+
+export const recheckEligible = (items) => items.filter((i) => i.status === 'owned' && (i.name || '').trim() && !i.review);
+
+const candOf = (i) => ({ name: i.name, maker: i.maker || '', year: i.year || '', line: '', variant: i.variant || '', confidence: 'HIGH' });
+
+// deps: priceFor(toy,cand)→{comps,estimate,about}|{declined}, save(toy), onProgress({index,total,stage,toy}), shouldStop().
+export async function runRecheck(list, { priceFor, save, onProgress = () => {}, shouldStop = () => false }) {
+  const out = { saved: 0, review: 0, failed: 0, stopped: null };
+  for (let n = 0; n < list.length; n++) {
+    if (shouldStop()) return { ...out, stopped: 'stopped' };
+    const toy = list[n];
+    try {
+      onProgress({ index: n + 1, total: list.length, stage: 'price', toy });
+      const found = await priceFor(toy, candOf(toy));
+      if (found.declined) return { ...out, stopped: 'budget' };
+      onProgress({ index: n + 1, total: list.length, stage: 'save', toy });
+      await save(applyFindings(toy, found));
+      out.saved++;
+    } catch (e) {
+      if (isKeyProblem(e)) return { ...out, stopped: 'nokey' };
+      if (isOffline(e)) return { ...out, stopped: 'offline' };
+      out.failed++;
     }
   }
   return out;
