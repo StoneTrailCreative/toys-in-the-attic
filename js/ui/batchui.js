@@ -5,7 +5,7 @@ import { guardedAiCall } from './sheets.js';
 import { identify, priceFor } from './addflow.js';
 import { callClaude } from '../ai/claude.js';
 import { buildTableRequest, parseTable } from '../ai/table.js';
-import { batchQueue, estimateBatch, runBatch } from '../ai/batch.js';
+import { batchQueue, estimateBatch, runBatch, runRecheck, recheckEligible, PER_RECHECK } from '../ai/batch.js';
 import { photoForAi } from '../ai/images.js';
 import * as store from '../store.js';
 
@@ -248,9 +248,11 @@ function screenTable({ app, page, toast }) {
   };
 }
 
-// ---- Identify all ----
-// One run at a time for the whole app. Leaving the screen doesn't stop it; coming back re-attaches.
-let active = null; // { stop, pct, text, sub, total, out, left, finished }
+// ---- Runs: Identify all, and Check prices again for many ----
+// One run at a time for the whole app (either kind). Leaving the screen doesn't stop it; coming back re-attaches.
+let active = null; // { kind, title, stop, pct, text, sub, total, out, left, finished }
+let pendingRecheck = []; // toy ids chosen in the Vault
+export const setRecheckList = (ids) => (pendingRecheck = [...ids]);
 
 const WHY = {
   budget: 'Stopped at your AI budget.',
@@ -258,6 +260,23 @@ const WHY = {
   stopped: 'Stopped.',
   nokey: 'The AI key is missing or not working. Check Settings › AI.',
 };
+
+function summary(a) {
+  const out = a.out;
+  if (a.kind === 'recheck') {
+    return `<div class="done-card">
+      <h3>${out.saved} updated${out.failed ? ` · ${out.failed} couldn't be checked` : ''}</h3>
+      ${WHY[out.stopped] ? `<p class="muted">${WHY[out.stopped]} ${a.left} toy${a.left === 1 ? '' : 's'} not checked yet.</p>` : ''}
+      ${a.left && out.stopped ? `<a class="btn ai" href="#/recheck?t=${Date.now()}">Check the rest</a>` : ''}
+      <a class="btn ghost" href="#/vault?f=all&s=value-desc">See the Vault</a></div>`;
+  }
+  return `<div class="done-card">
+      <h3>${out.saved} saved${out.review ? ` · ${out.review} to check` : ''}</h3>
+      ${WHY[out.stopped] ? `<p class="muted">${WHY[out.stopped]} ${a.left} toy${a.left === 1 ? ' is' : 's are'} still waiting. Tap Identify all again any time.</p>` : ''}
+      ${out.review ? `<a class="btn primary big" href="#/vault?f=review">Check ${out.review} toy${out.review > 1 ? 's' : ''} ?</a>` : ''}
+      ${a.left && out.stopped ? `<a class="btn ai" href="#/batch?t=${Date.now()}">Identify all again</a>` : ''}
+      <a class="btn ghost" href="#/vault?f=all&s=recent">See the Vault</a></div>`;
+}
 
 function paintRun() {
   const card = document.querySelector('.run-card');
@@ -269,18 +288,10 @@ function paintRun() {
   stop.hidden = active.finished;
   stop.disabled = active.stop;
   stop.textContent = active.stop ? 'Stopping after this toy…' : 'Stop';
-  const out = active.out;
-  q('#result').innerHTML = !active.finished
-    ? `<small class="muted center-text">${esc(active.sub || '')}</small>`
-    : `<div class="done-card">
-      <h3>${out.saved} saved${out.review ? ` · ${out.review} to check` : ''}</h3>
-      ${WHY[out.stopped] ? `<p class="muted">${WHY[out.stopped]} ${active.left} toy${active.left === 1 ? ' is' : 's are'} still waiting. Tap Identify all again any time.</p>` : ''}
-      ${out.review ? `<a class="btn primary big" href="#/vault?f=review">Check ${out.review} toy${out.review > 1 ? 's' : ''} ?</a>` : ''}
-      ${active.left && out.stopped ? `<a class="btn ai" href="#/batch?t=${Date.now()}">Identify all again</a>` : ''}
-      <a class="btn ghost" href="#/vault?f=all&s=recent">See the Vault</a></div>`;
+  q('#result').innerHTML = active.finished ? summary(active) : `<small class="muted center-text">${esc(active.sub || '')}</small>`;
 }
 
-const runCard = (label, big, note) => `<header class="top"><h1 class="display">Identify all</h1></header>
+const runCard = (title, label, big, note) => `<header class="top"><h1 class="display">${title}</h1></header>
     <section class="card run-card">
       <div class="label">${label}</div>
       <div class="big-num">${big}</div>
@@ -291,21 +302,62 @@ const runCard = (label, big, note) => `<header class="top"><h1 class="display">I
       <div id="result"></div>
     </section>`;
 
-function wireStop(app) {
+function attach(app, page) {
+  app.innerHTML = page('scan', runCard(active.title, `${active.total} TOY${active.total > 1 ? 'S' : ''} IN THIS RUN`, 'Working…', 'Keep the app open until it finishes.'));
   app.querySelector('#stop').onclick = () => {
     if (!active || active.finished) return;
     active.stop = true;
     paintRun();
   };
+  paintRun();
+}
+
+const STAGE = { look: ['Looking at the photos', 0.1], price: ['Checking what it sells for', 0.45], save: ['Saving', 0.95] };
+
+// Shared Start: one run at a time, progress kept in `active`, screens re-attach while it runs.
+async function startRun({ app, page, toast, kind, title, list, run }) {
+  if (active && !active.finished) return attach(app, page);
+  active = { kind, title, stop: false, pct: 2, text: 'Starting…', sub: '', total: list.length, out: null, left: 0, finished: false };
+  attach(app, page);
+  const lock = await keepAwake();
+  window.onbeforeunload = () => true;
+  let out;
+  try {
+    out = await run({
+      shouldStop: () => active.stop,
+      onProgress: ({ index, total, stage, toy }) => {
+        const [text, frac] = STAGE[stage] || ['Working', 0.5];
+        active.pct = ((index - 1 + frac) / total) * 100;
+        active.text = `Toy ${index} of ${total} · ${text}…`;
+        active.sub = toy.spot || (toy.name !== 'New find' ? toy.name : '');
+        try { paintRun(); } catch { /* a screen change mid-paint is fine */ }
+      },
+    });
+  } catch (e) {
+    console.error(e);
+    out = { saved: 0, review: 0, failed: 0, stopped: 'offline' };
+  } finally {
+    window.onbeforeunload = null;
+    lock?.release?.().catch(() => {});
+  }
+  if (kind === 'recheck') {
+    const rest = list.slice((out.saved || 0) + (out.failed || 0));
+    pendingRecheck = out.stopped ? rest.map((t) => t.id) : [];
+    active.left = out.stopped ? rest.length : 0;
+  } else {
+    active.left = batchQueue(await store.loadAll(true).catch(() => [])).length;
+  }
+  active.out = out;
+  active.finished = true;
+  active.pct = out.stopped ? (((out.saved || 0) + (out.review || 0) + (out.failed || 0)) / list.length) * 100 : 100;
+  active.text = out.stopped ? 'Paused' : 'All done!';
+  if (document.querySelector('.run-card')) paintRun();
+  else toast(`${title} ${out.stopped ? 'paused' : 'finished'}: ${out.saved} ${kind === 'recheck' ? 'updated' : 'saved'}.`);
+  if (out.stopped === 'offline') toast('Lost the connection. What finished is saved.');
 }
 
 export async function screenRun({ app, page, params, toast }) {
-  if (active && !active.finished) {
-    app.innerHTML = page('scan', runCard(`${active.total} TOY${active.total > 1 ? 'S' : ''} IN THIS RUN`, 'Working…', 'Keep the app open until it finishes.'));
-    wireStop(app);
-    paintRun();
-    return;
-  }
+  if (active && !active.finished) return attach(app, page);
   const only = params.get('b');
   let queue = batchQueue(await store.loadAll(true));
   if (only && queue.some((t) => t.batch === only)) queue = queue.filter((t) => t.batch === only);
@@ -314,44 +366,22 @@ export async function screenRun({ app, page, params, toast }) {
       <div class="card empty"><p>Nothing is waiting. Snap a batch from the Scan tab.</p><a class="btn primary" href="#/scan?mode=batch">Start a batch</a></div>`);
     return;
   }
-  app.innerHTML = page('scan', runCard(`${queue.length} TOY${queue.length > 1 ? 'S' : ''} WAITING`, aboutDollars(estimateBatch(queue)), 'Goes one toy at a time. Keep the app open until it finishes. Your monthly cap still applies.'));
-  wireStop(app);
-  app.querySelector('#start').onclick = async () => {
-    if (active && !active.finished) return; // one run at a time, even after leaving and coming back
-    active = { stop: false, pct: 2, text: 'Starting…', sub: '', total: queue.length, out: null, left: 0, finished: false };
-    paintRun();
-    const lock = await keepAwake();
-    const STAGE = { look: ['Looking at the photos', 0.1], price: ['Checking what it sells for', 0.45], save: ['Saving', 0.95] };
-    window.onbeforeunload = () => true;
-    let out;
-    try {
-      out = await runBatch(queue, {
-        identify,
-        priceFor,
-        save: (t) => store.save(t),
-        shouldStop: () => active.stop,
-        onProgress: ({ index, total, stage, toy }) => {
-          const [text, frac] = STAGE[stage] || ['Working', 0.5];
-          active.pct = ((index - 1 + frac) / total) * 100;
-          active.text = `Toy ${index} of ${total} · ${text}…`;
-          active.sub = toy.spot || (toy.name !== 'New find' ? toy.name : '');
-          try { paintRun(); } catch { /* a screen change mid-paint is fine */ }
-        },
-      });
-    } catch (e) {
-      console.error(e);
-      out = { saved: 0, review: 0, stopped: 'offline' };
-    } finally {
-      window.onbeforeunload = null;
-      lock?.release?.().catch(() => {});
-    }
-    active.left = batchQueue(await store.loadAll(true).catch(() => [])).length;
-    active.out = out;
-    active.finished = true;
-    active.pct = out.stopped ? ((out.saved + out.review) / queue.length) * 100 : 100;
-    active.text = out.stopped ? 'Paused' : 'All done!';
-    if (document.querySelector('.run-card')) paintRun();
-    else toast(`Identify all ${out.stopped ? 'paused' : 'finished'}: ${out.saved} saved${out.review ? `, ${out.review} to check` : ''}.`);
-    if (out.stopped === 'offline') toast('Lost the connection. What finished is saved.');
-  };
+  app.innerHTML = page('scan', runCard('Identify all', `${queue.length} TOY${queue.length > 1 ? 'S' : ''} WAITING`, aboutDollars(estimateBatch(queue)), 'Goes one toy at a time. Keep the app open until it finishes. Your monthly cap still applies.'));
+  app.querySelector('#start').onclick = () =>
+    startRun({ app, page, toast, kind: 'batch', title: 'Identify all', list: queue, run: (hooks) => runBatch(queue, { identify, priceFor, save: (t) => store.save(t), ...hooks }) });
+}
+
+export async function screenRecheck({ app, page, toast }) {
+  if (active && !active.finished) return attach(app, page);
+  const items = await store.loadAll(true);
+  const want = new Set(pendingRecheck);
+  const list = recheckEligible(items).filter((t) => want.has(t.id));
+  if (!list.length) {
+    app.innerHTML = page('vault', `<header class="top"><h1 class="display">Check prices again</h1></header>
+      <div class="card empty"><p>Pick toys first: in the Vault, tap Select.</p><a class="btn primary" href="#/vault?f=all&sel=1">Choose toys</a></div>`);
+    return;
+  }
+  app.innerHTML = page('vault', runCard('Check prices again', `${list.length} TOY${list.length > 1 ? 'S' : ''} CHOSEN`, aboutDollars(list.length * PER_RECHECK), 'Looks for new sold prices, one toy at a time. Keep the app open. Your monthly cap still applies.'));
+  app.querySelector('#start').onclick = () =>
+    startRun({ app, page, toast, kind: 'recheck', title: 'Check prices again', list, run: (hooks) => runRecheck(list, { priceFor, save: (t) => store.save(t), ...hooks }) });
 }

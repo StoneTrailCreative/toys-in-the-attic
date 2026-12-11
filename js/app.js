@@ -1,13 +1,14 @@
 import { BRAND } from './config.js';
 import { progressBar, driveProgress } from './ui/progress.js';
-import { sortItems, multipleIds, statsFor, shareText, qty } from './vault.js';
+import { sortItems, multipleIds, statsFor, shareText, qty, shownEstimate } from './vault.js';
 import { icon as phIcon, tile } from './ui/icons.js';
 import * as dbx from './dropbox.js';
 import * as store from './store.js';
 import { loadAiSettings, saveAiSettings, loadLedger, saveLedger } from './ai/settings.js';
-import { findOut, mountResultCard } from './ui/addflow.js';
-import { screenBatch, screenRun, aboutDollars } from './ui/batchui.js';
-import { batchQueue, estimateBatch } from './ai/batch.js';
+import { findOut, mountResultCard, priceFor } from './ui/addflow.js';
+import { applyFindings } from './ai/flow.js';
+import { screenBatch, screenRun, screenRecheck, setRecheckList, aboutDollars } from './ui/batchui.js';
+import { batchQueue, estimateBatch, recheckEligible, candOf, PER_RECHECK } from './ai/batch.js';
 
 const $app = document.getElementById('app');
 const esc = (s) =>
@@ -196,36 +197,81 @@ function applyFilter(items, f, q) {
   return out;
 }
 
+const picked = new Set(); // toys chosen in Select mode
 async function screenVault(params) {
   const items = await store.loadAll();
   const f = params.get('f') || 'all';
   const q = params.get('q') || '';
   const sk = SORTS.some(([k]) => k === params.get('s')) ? params.get('s') : 'value-desc';
   const list = sortItems(applyFilter(items, f, q), sk);
-  const href = (ff, ss = sk) => `#/vault?f=${ff}&s=${ss}${q ? '&q=' + encodeURIComponent(q) : ''}`;
+  const sel = params.get('sel') === '1';
+  if (!sel) picked.clear();
+  const href = (ff, ss = sk, ssel = sel) => `#/vault?f=${ff}&s=${ss}${q ? '&q=' + encodeURIComponent(q) : ''}${ssel ? '&sel=1' : ''}`;
+  const eligible = new Set(recheckEligible(list).map((i) => i.id));
   $app.innerHTML = page(
     'vault',
-    `<header class="top"><h1 class="display">The Vault</h1><span class="mono muted">${items.filter((i) => i.status !== 'sold').length} items</span></header>
+    `<header class="top"><h1 class="display">The Vault</h1><span class="vault-actions"><span class="mono muted">${items.filter((i) => i.status !== 'sold').length} items</span><a class="chip" href="${href(f, sk, !sel)}">${sel ? 'Cancel' : 'Select'}</a></span></header>
     <label class="search">${icon('search', 18)}<span class="sr">Search the vault</span><input id="q" value="${esc(q)}" placeholder="Search name, year, box…"></label>
     <div class="chips" role="group" aria-label="Filter">${FILTERS.map(([k, l]) => `<a class="chip ${f === k ? 'on' : ''} ${k === 'legacy' ? 'legacy' : ''}" href="${href(k)}">${l}</a>`).join('')}</div>
     ${f === 'draft' && batchQueue(items).length ? `<a class="move" href="#/batch">${tile('sparkle', 'violet')}<span class="grow"><b>Identify all ${batchQueue(items).length}</b><small>${aboutDollars(estimateBatch(batchQueue(items)))}</small></span></a>` : ''}
+    ${sel ? `<div class="selrow"><button type="button" class="btn ghost" id="selall">Select all ${eligible.size}</button><small class="muted">Owned toys with a name. Drafts and sold toys can't be checked.</small></div>` : ''}
     <label class="sortbar"><span>Sort</span><select id="sort" aria-label="Sort the vault">${SORTS.map(([k, l]) => `<option value="${k}" ${k === sk ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     ${list.length ? `<div class="grid">${list
       .map((i) => {
         const v = store.valuation(i);
-        return `<a class="toycard r-${(i.rarity || 'common').toLowerCase()}" href="#/item/${i.id}">${photoBox(i)}
+        const tag = sel ? 'div' : 'a';
+        const can = sel && eligible.has(i.id);
+        return `<${tag} class="toycard r-${(i.rarity || 'common').toLowerCase()} ${sel ? (can ? 'pickable' : 'dim') : ''} ${picked.has(i.id) ? 'picked' : ''}" ${sel ? (can ? `data-pick="${i.id}" role="checkbox" tabindex="0" aria-checked="${picked.has(i.id)}"` : '') : `href="#/item/${i.id}"`}>${photoBox(i)}${can ? '<span class="tick" aria-hidden="true"></span>' : ''}
           ${i.legacy ? '<span class="his" aria-label="From his collection">HIS</span>' : ''}
           ${i.review ? '<span class="rev" aria-label="Needs review">?</span>' : ''}
           ${qty(i) > 1 ? `<span class="qty" aria-label="${qty(i)} of these">×${qty(i)}</span>` : ''}
           <b>${esc(i.name || 'Untitled')}</b>
           <span class="row"><small>${esc(i.year || '')}</small>${i.rarity ? `<span class="rar ${i.rarity.toLowerCase()}">${esc(i.rarity.toUpperCase())}</span>` : ''}</span>
-          <span class="mono ${v.count ? '' : 'needs'}">${i.status === 'sold' ? 'Sold ' + money(i.sale?.price) : range(v)}${i.status !== 'sold' && v.count && qty(i) > 1 ? ' each' : ''}</span></a>`;
+          <span class="mono ${v.count ? '' : shownEstimate(i) ? 'est' : 'needs'}">${i.status === 'sold' ? 'Sold ' + money(i.sale?.price) : !v.count && shownEstimate(i) ? `est. ${money(shownEstimate(i).low)}–${money(shownEstimate(i).high).slice(1)}` : range(v)}${i.status !== 'sold' && (v.count || shownEstimate(i)) && qty(i) > 1 ? ' each' : ''}</span></${tag}>`;
       })
       .join('')}</div>` : `<div class="card empty"><p>${items.length ? 'Nothing matches this filter.' : 'The vault is empty. Tap the yellow Scan button to add your first toy.'}</p></div>`}`,
   );
   const qEl = document.getElementById('q');
-  qEl.addEventListener('change', () => (location.hash = `#/vault?f=${f}&s=${sk}&q=${encodeURIComponent(qEl.value)}`));
+  qEl.addEventListener('change', () => (location.hash = `#/vault?f=${f}&s=${sk}&q=${encodeURIComponent(qEl.value)}${sel ? '&sel=1' : ''}`));
   document.getElementById('sort').onchange = (e) => (location.hash = href(f, e.target.value));
+  if (sel) {
+    const bar = document.createElement('div');
+    bar.className = 'selbar';
+    document.querySelector('.screen').append(bar);
+    const paintBar = () => {
+      const n = [...picked].filter((id) => items.some((i) => i.id === id)).length;
+      bar.innerHTML = `<b>${n} selected</b><button type="button" class="btn ai" id="go" ${n ? '' : 'disabled'}>Check prices again${n ? ` · ${aboutDollars(n * PER_RECHECK)}` : ''}</button>`;
+      document.getElementById('go').onclick = () => {
+        setRecheckList([...picked]);
+        picked.clear();
+        location.hash = '#/recheck';
+      };
+      const all = [...eligible].every((id) => picked.has(id));
+      const sa = document.getElementById('selall');
+      if (sa) sa.textContent = all && eligible.size ? 'Clear all' : `Select all ${eligible.size}`;
+    };
+    const toggle = (card) => {
+      const id = card.dataset.pick;
+      picked.has(id) ? picked.delete(id) : picked.add(id);
+      card.classList.toggle('picked', picked.has(id));
+      card.setAttribute('aria-checked', String(picked.has(id)));
+      paintBar();
+    };
+    document.querySelectorAll('[data-pick]').forEach((c) => {
+      c.onclick = () => toggle(c);
+      c.onkeydown = (e) => (e.key === ' ' || e.key === 'Enter') && (e.preventDefault(), toggle(c));
+    });
+    document.getElementById('selall').onclick = () => {
+      const all = [...eligible].every((id) => picked.has(id));
+      eligible.forEach((id) => (all ? picked.delete(id) : picked.add(id)));
+      document.querySelectorAll('[data-pick]').forEach((c) => {
+        c.classList.toggle('picked', picked.has(c.dataset.pick));
+        c.setAttribute('aria-checked', String(picked.has(c.dataset.pick)));
+      });
+      paintBar();
+    };
+    paintBar();
+  }
   hydratePhotos();
 }
 
@@ -367,6 +413,9 @@ async function screenItem(id, params = new URLSearchParams()) {
   const a = advise(item);
   // A toy marked '?' because the AI errored (not unsure) can try again, unless it came from a shared table photo.
   const retryable = item.review?.reason === 'error' && !item.spot;
+  const canRecheck = recheckEligible([item]).length > 0;
+  const est = shownEstimate(item);
+  const hist = [...(item.priceHistory || [])].reverse();
   const ebay = `https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(item.name || '')}&LH_Sold=1&LH_Complete=1`;
   const bars = [1, 2, 3, 4, 5].map((n) => `<span class="${n <= ({ None: 0, Thin: 2, Fair: 3, Good: 5 }[v.quality] || 0) ? 'on' : ''}"></span>`).join('');
   $app.innerHTML = `<main class="screen item">
@@ -380,6 +429,7 @@ async function screenItem(id, params = new URLSearchParams()) {
       ${item.review ? `<section class="card review-card"><div class="label">CHECK THIS ONE</div>
         <p class="muted">${item.review.cands?.length ? "The AI wasn't sure. Is it one of these?" : "The AI couldn't tell what this is. Type its name below."}</p>
         <div id="review-out"></div></section>` : ''}
+      ${item.about ? `<section class="card about"><div class="label">ABOUT THIS TOY</div><p>${esc(item.about)}</p></section>` : ''}
       ${item.story ? `<p class="story">“${esc(item.story)}”</p>` : ''}
 
       <section class="card">
@@ -389,11 +439,14 @@ async function screenItem(id, params = new URLSearchParams()) {
           `<div class="label">VALUE</div><p>No sold prices yet. Check eBay's sold listings and log 3–5 that match your item.</p>`}
         <div class="quality"><span class="bars">${bars}</span> Data quality: ${v.quality} · ${v.count} sold price${v.count === 1 ? '' : 's'} (last 12 months)</div>
       </section>
+      ${est ? `<section class="card est-box"><div class="label">ESTIMATE · NOT COUNTED</div><b class="mono">${money(est.low)}–${money(est.high).slice(1)}</b>${est.why ? `<small class="muted">${esc(est.why)}</small>` : ''}<small class="muted">The AI's best guess when no sold prices turned up. It never adds to your Vault value.</small></section>` : ''}
+      ${hist.length ? `<section><div class="label">PRICE CHECKS</div><div class="hist">${hist.map((h, n) => { const prev = hist[n + 1]; const dir = !prev ? '' : h.likely > prev.likely ? '<span class="up" aria-label="up">▲</span>' : h.likely < prev.likely ? '<span class="down" aria-label="down">▼</span>' : ''; return `<div class="hrow"><small class="muted">${esc(h.date)}</small><b class="mono">${money(h.likely)}</b>${dir}<small class="muted">${h.count} sold</small></div>`; }).join('')}</div></section>` : ''}
 
       <section>
         <div class="label">PRICES YOU LOGGED</div>
-        <div class="comps">${(item.comps || []).map((c, n) => `<div class="comp"><b class="mono">${money(c.price)}</b><small>${esc(c.type.toUpperCase())}${c.date ? ' · ' + esc(c.date) : ''}</small>${c.note ? `<small>${esc(c.note)}</small>` : ''}${c.url ? `<a class="src" href="${esc(c.url)}" target="_blank" rel="noopener">source</a>` : ''}<button class="x" data-del-comp="${n}" aria-label="Remove this price">×</button></div>`).join('') || '<small class="muted">None yet.</small>'}</div>
-        <div class="two"><a class="btn outline" href="${ebay}" target="_blank" rel="noopener">Check eBay sold</a><button class="btn ghost" id="addcomp">+ Add a price</button></div>
+        <div class="comps">${(item.comps || []).map((c, n) => `<div class="comp"><b class="mono">${money(c.price)}</b><small>${esc(c.type.toUpperCase())}${c.date ? ' · ' + esc(c.date) : ''}${c.site ? ' · ' + esc(c.site) : ''}</small>${c.note ? `<small>${esc(c.note)}</small>` : ''}${c.url ? `<a class="src" href="${esc(c.url)}" target="_blank" rel="noopener">source</a>` : ''}<button class="x" data-del-comp="${n}" aria-label="Remove this price">×</button></div>`).join('') || '<small class="muted">None yet.</small>'}</div>
+        <div class="two"><a class="btn outline" href="${ebay}" target="_blank" rel="noopener">Check eBay sold</a><a class="btn outline" href="https://www.google.com/search?q=${encodeURIComponent('site:worthpoint.com ' + (item.name || ''))}" target="_blank" rel="noopener">Check WorthPoint</a></div>
+        <button class="btn ghost" id="addcomp">+ Add a price</button>
         <form id="compform" class="form" hidden>
           <div class="two"><label>Price ($)<input name="price" type="number" step="0.01" min="0" required inputmode="decimal"></label>
           <label>Type<select name="type"><option value="sold">Sold</option><option value="auction">Auction result</option><option value="asking">Asking (not counted)</option></select></label></div>
@@ -403,7 +456,8 @@ async function screenItem(id, params = new URLSearchParams()) {
       </section>
 
       <section class="card ai-card" ${item.review && !retryable ? 'hidden' : ''}><div class="label">${retryable ? 'OR TRY THE AI AGAIN' : 'AI'}</div>
-        <button type="button" class="btn ai" id="ai-find" ${item.review && !retryable ? 'hidden' : ''}>Find out what it is <span class="cost">~18¢</span></button>
+        ${canRecheck ? `<button type="button" class="btn ai" id="ai-recheck">Check prices again <span class="cost">~15¢</span></button>` : ''}
+        <button type="button" class="btn ${canRecheck ? 'ghost' : 'ai'}" id="ai-find" ${(item.review && !retryable) || item.aiId ? 'hidden' : ''}>Find out what it is <span class="cost">~18¢</span></button>
         <div id="ai-status">${progressBar()}</div>
         <div id="ai-out"></div>
 </section>
@@ -509,6 +563,35 @@ async function screenItem(id, params = new URLSearchParams()) {
     d.open = true;
     d.scrollIntoView({ behavior: 'smooth' });
   };
+  // ---- AI: check prices again ----
+  const recheckBtn = document.getElementById('ai-recheck');
+  if (recheckBtn)
+    recheckBtn.onclick = async () => {
+      if (recheckBtn.disabled) return;
+      recheckBtn.disabled = true;
+      const pb = driveProgress(document.getElementById('ai-status'));
+      pb.stage('price');
+      try {
+        const found = await priceFor(item, candOf(item));
+        if (found.declined) {
+          pb.hide();
+          recheckBtn.disabled = false;
+          return;
+        }
+        const before = (item.comps || []).length;
+        const updated = applyFindings(item, found);
+        await store.save(updated);
+        const added = updated.comps.length - before;
+        pb.done('Done');
+        toast(added ? `Added ${added} new price${added > 1 ? 's' : ''}` : 'No new prices found');
+        screenItem(id);
+      } catch (e) {
+        console.error(e);
+        pb.hide();
+        recheckBtn.disabled = false;
+        toast(e.message || 'Something went wrong. Try again.');
+      }
+    };
   // ---- AI: find out what it is ----
   const findBtn = document.getElementById('ai-find');
   const aiStatus = document.getElementById('ai-status');
@@ -639,6 +722,7 @@ async function screenStats() {
       ${tileBox('#/vault?f=all&s=recent', 'Toys owned', st.owned, st.pieces !== st.owned ? `${st.pieces} pieces counting multiples` : '')}
       ${tileBox('#/vault?f=legacy', 'His collection', st.legacy, '', 'pink')}
       ${tileBox('#/vault?f=needprice', 'Need a price', st.needPrice, '', 'amber')}
+      ${tileBox('#/vault?f=needprice', 'Estimates', st.estimates.count ? `${money(st.estimates.low)}–${money(st.estimates.high).slice(1)}` : '—', `${st.estimates.count} toy${st.estimates.count === 1 ? '' : 's'} · not counted`)}
       ${tileBox('#/vault?f=review', 'Needs review', st.review, "the AI wasn't sure", 'amber')}
       ${tileBox('#/vault?f=draft', 'Drafts', st.drafts, 'waiting to be identified', 'sky')}
       ${tileBox('#/vault?f=multi', 'Multiples', st.multiples, 'toys we have more than one of')}
@@ -794,6 +878,7 @@ async function route() {
     if (parts[0] === 'vault') await screenVault(params);
     else if (parts[0] === 'scan') await screenScan(params);
     else if (parts[0] === 'batch') await screenRun({ app: $app, page, params, toast });
+    else if (parts[0] === 'recheck') await screenRecheck({ app: $app, page, params, toast });
     else if (parts[0] === 'item') await screenItem(parts[1], params);
     else if (parts[0] === 'sell') await screenSell();
     else if (parts[0] === 'stats' || parts[0] === 'market') await screenStats();

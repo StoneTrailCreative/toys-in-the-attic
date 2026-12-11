@@ -83,7 +83,7 @@ export const PER_RECHECK = 0.15;
 
 export const recheckEligible = (items) => items.filter((i) => i.status === 'owned' && (i.name || '').trim() && !i.review);
 
-const candOf = (i) => ({ name: i.name, maker: i.maker || '', year: i.year || '', line: '', variant: i.variant || '', confidence: 'HIGH' });
+export const candOf = (i) => ({ name: i.name, maker: i.maker || '', year: i.year || '', line: '', variant: i.variant || '', confidence: 'HIGH' });
 
 // deps: priceFor(toy,cand)→{comps,estimate,about}|{declined}, save(toy), onProgress({index,total,stage,toy}), shouldStop().
 export async function runRecheck(list, { priceFor, save, onProgress = () => {}, shouldStop = () => false }) {

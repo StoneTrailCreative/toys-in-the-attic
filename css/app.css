@@ -232,3 +232,24 @@ details.card summary{font-weight:700;cursor:pointer;min-height:28px;list-style:n
 .spots li b{display:block}.spots li small{color:var(--muted)}
 .run-card{display:flex;flex-direction:column;gap:12px}
 #run .progress-label{font-size:15px;color:#fff}
+
+/* ---- Smarter pricing ---- */
+.toycard .est{color:var(--muted);font-style:italic}
+.est-box{display:flex;flex-direction:column;gap:6px;border-style:dashed;border-color:rgba(255,255,255,.22)}
+.est-box b{font:700 26px var(--head);color:var(--soft)}
+.about p{margin:0;line-height:1.55;color:var(--soft)}
+.hist{display:flex;flex-direction:column;gap:6px}
+.hrow{display:grid;grid-template-columns:96px auto 20px 1fr;align-items:center;gap:10px;background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:8px 12px}
+.hrow .up{color:var(--mint)}.hrow .down{color:var(--pink)}
+.vault-actions{display:flex;align-items:center;gap:10px}
+.selrow{display:flex;flex-direction:column;gap:6px}
+.toycard.pickable{cursor:pointer}
+.toycard.dim{opacity:.4}
+.toycard.picked{border-color:var(--violet);box-shadow:0 0 0 2px var(--violet),var(--shadow)}
+.tick{position:absolute;top:12px;right:12px;width:26px;height:26px;border-radius:50%;border:2px solid rgba(255,255,255,.75);background:rgba(11,14,26,.55)}
+.picked .tick{background:var(--violet);border-color:var(--violet)}
+.picked .tick::after{content:'';position:absolute;left:8px;top:3px;width:6px;height:12px;border:solid #fff;border-width:0 3px 3px 0;transform:rotate(45deg)}
+.pickable .his{right:44px}
+.selbar{position:fixed;left:50%;transform:translateX(-50%);bottom:88px;width:min(728px,calc(100% - 24px));display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--card2);border:1.5px solid var(--line2);border-radius:20px;padding:10px 12px 10px 16px;box-shadow:var(--shadow);z-index:20}
+.selbar .btn{margin:0}
+.screen:has(.selbar){padding-bottom:190px}
